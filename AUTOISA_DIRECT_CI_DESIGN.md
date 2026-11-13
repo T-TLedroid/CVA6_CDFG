@@ -4,10 +4,13 @@
 > [`AUTOISA_DIRECT_CI_TUTORIAL.md`](./AUTOISA_DIRECT_CI_TUTORIAL.md).
 >
 > Target: CVA6 `cv32a65x` (superscalar-in-issue, CV-X-IF enabled), Verilator.
-> Status: **engine implemented, op semantics aligned to the tutorial, all
-> directed tests passing.** Verification infrastructure (event instrumentation,
-> randomized vectors, module-level commit/kill testbench) is the remaining work
-> tracked in [`AUTOISA_DIRECT_CI_RESULTS.md`](./AUTOISA_DIRECT_CI_RESULTS.md).
+> Status: **Phase 1 complete** — engine implemented, op semantics aligned to the
+> tutorial, and the verification infrastructure (event instrumentation, randomized
+> vectors, module-level commit/kill testbench) in place and passing; results in
+> [`AUTOISA_DIRECT_CI_RESULTS.md`](./AUTOISA_DIRECT_CI_RESULTS.md).
+> Phase 2 (configuration-driven CDFG providers) is tracked in
+> [`AUTOISA_DIRECT_CI_PHASE2_PLAN.md`](./AUTOISA_DIRECT_CI_PHASE2_PLAN.md); this document
+> still describes the engine as it is in the code today.
 
 ## 1. What was built
 
@@ -198,8 +201,7 @@ only exercisable at module level — the remaining testbench work.
 ## 9. Build & run
 
 ```bash
-export RISCV=/home/tt/cva6toolchain
-export PATH=$PWD/tools/verilator-v5.008/bin:$PATH
+source .venv/bin/activate          # RISCV, CV_SW_PREFIX, Verilator 5.008, Spike (AUTOISA_DIRECT_CI_SETUP.md)
 source verif/sim/setup-env.sh
 export DV_SIMULATORS=veri-testharness          # no Spike: custom opcodes
 export DV_OPTS="--issrun_opts=+debug_disable=1+UVM_VERBOSITY=UVM_NONE"
@@ -208,6 +210,9 @@ python3 cva6.py --testlist=../tests/testlist_cvxif.yaml --test cvxif_cdfg_demo \
     --iss_yaml cva6.yaml --target cv32a65x --iss=$DV_SIMULATORS $DV_OPTS
 # likewise: --test cvxif_delay , --test cvxif_mac
 ```
+
+The whole suite (unit testbench, all directed tests, CSV reports, provider contract
+self-test) is one command: `bash verif/regress/run_autoisa_direct_ci_all.sh`.
 
 Pass/fail is reported by the Verilator testbench as `*** SUCCESS *** (tohost = 0)`
 or `*** FAILED *** (tohost = 1)` in the `*.log.iss`.

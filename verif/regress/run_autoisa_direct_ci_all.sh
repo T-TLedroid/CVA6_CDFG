@@ -16,7 +16,7 @@
 # contract self-test PASS.
 set -o pipefail
 
-[ -n "${RISCV:-}" ] || { echo "Error: RISCV variable undefined (export RISCV=/home/tt/cva6toolchain)"; exit 1; }
+[ -n "${RISCV:-}" ] || { echo "Error: RISCV variable undefined (activate the venv: source .venv/bin/activate -- see AUTOISA_DIRECT_CI_SETUP.md)"; exit 1; }
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$REPO"

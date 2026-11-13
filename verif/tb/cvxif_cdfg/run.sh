@@ -8,6 +8,10 @@
 #   bash verif/tb/cvxif_cdfg/run.sh                 # default build, no event trace
 #   DEFINES="+define+CDFG_EVENT_TRACE" bash verif/tb/cvxif_cdfg/run.sh
 #
+# Build output goes to tools/cdfg_tb_obj (git-ignored); override with
+# CDFG_TB_OBJDIR. Do not build inside the source tree: generated Verilator
+# makefiles embed absolute paths and must not be committed.
+#
 # The testbench exits nonzero ($fatal) on any failing case, so the script's exit
 # status is the PASS/FAIL result.
 set -euo pipefail

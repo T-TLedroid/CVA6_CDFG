@@ -8,7 +8,7 @@
 # lines that cdfg_events_to_csv.py turns into events.csv / latency.csv.
 set -o pipefail
 
-[ -n "${RISCV:-}" ] || { echo "Error: RISCV variable undefined (export RISCV=/home/tt/cva6toolchain)"; exit 1; }
+[ -n "${RISCV:-}" ] || { echo "Error: RISCV variable undefined (activate the venv: source .venv/bin/activate -- see AUTOISA_DIRECT_CI_SETUP.md)"; exit 1; }
 [ -n "${DV_SIMULATORS:-}" ] || DV_SIMULATORS=veri-testharness
 [ -n "${UVM_VERBOSITY:-}" ] || UVM_VERBOSITY=UVM_NONE
 export UVM_VERBOSITY

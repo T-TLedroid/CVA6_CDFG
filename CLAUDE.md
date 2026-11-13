@@ -18,18 +18,21 @@ The project is part of the CORE-V ecosystem by OpenHW Foundation.
 **Before any development, set up the environment:**
 
 ```bash
-# Set RISCV toolchain path (toolchain pre-built at /home/tt/cva6toolchain)
-export RISCV=/home/tt/cva6toolchain
+# Activate the repo's virtual environment. On this machine it also exports RISCV
+# (/home/user/cva6toolchain, prefix riscv-none-elf-), CV_SW_PREFIX, VERILATOR_INSTALL_DIR
+# (tools/verilator-v5.008), SPIKE_INSTALL_DIR (tools/spike), NUM_JOBS and the library paths.
+source .venv/bin/activate
 
-# Source setup script (sets paths for tools)
+# Source setup script (sets paths for tools); the regression scripts do this themselves
 source verif/sim/setup-env.sh
-
-# Install Python dependencies for verification
-pip3 install -r verif/sim/dv/requirements.txt
-
-# Set number of parallel jobs (optional)
-export NUM_JOBS=4  # defaults to 1 if not set
 ```
+
+The venv, Verilator 5.008, Spike and a local Boost are all installed under git-ignored paths
+(`.venv/`, `tools/`). `cva6.py` rejects any Verilator other than 5.008 (the system one is 5.020)
+and needs Spike even for Verilator-only runs. How this was built, how to rebuild it, and a
+troubleshooting table are in `AUTOISA_DIRECT_CI_SETUP.md`. Python dependencies
+(`verif/sim/dv/requirements.txt`) are already installed in the venv; do not `pip install`
+into the system Python.
 
 ## Common Commands
 
@@ -83,11 +86,29 @@ make vcs_build
 make clean
 ```
 
+### AutoISA Direct-CI (CV-X-IF CDFG engine)
+
+```bash
+# The one regression command: engine unit TB (332 checks), 5 full-core tests on cv32a65x
+# with CSV reports, and the Phase-2 provider contract self-test. ~1.5 min.
+bash verif/regress/run_autoisa_direct_ci_all.sh
+```
+
+It must stay green after every change to `core/cvxif_example/`, and
+`results/autoisa_direct_ci/*.csv` must stay byte-identical (`git status --short results/`)
+unless a change is meant to alter timing. Documents:
+
+- `AUTOISA_DIRECT_CI_TUTORIAL.md` (spec), `AUTOISA_DIRECT_CI_DESIGN.md`, `AUTOISA_DIRECT_CI_RESULTS.md` — Phase 1
+- `AUTOISA_DIRECT_CI_PHASE2_PLAN.md` — Phase 2 plan and current status (configuration-driven CDFG providers)
+- `AUTOISA_DIRECT_CI_PROVIDER_CONTRACT.md` — engine/provider interface rules C1-C6
+- `AUTOISA_DIRECT_CI_SETUP.md` — local tool environment
+
 ## Environment Variables
 
 Key variables for simulation and testing:
 
-- `RISCV` - Path to RISC-V toolchain (required)
+- `RISCV` - Path to RISC-V toolchain (required; set by the venv)
+- `CV_SW_PREFIX` - Toolchain name prefix, `riscv-none-elf-` here (set by the venv)
 - `DV_SIMULATORS` - Simulator(s) to use: `veri-testharness`, `vcs-testharness`, `vcs-uvm`, `spike` (default: `veri-testharness,spike`)
 - `DV_TARGET` - Hardware configuration: `cv64a6_imafdc_sv39`, `cv32a60x`, `cv32a65x`, etc. (default: `cv64a6_imafdc_sv39`)
 - `DV_TESTLISTS` - Test list YAML files to run

@@ -3,7 +3,11 @@
 > Part of [`AUTOISA_DIRECT_CI_PHASE2_PLAN.md`](./AUTOISA_DIRECT_CI_PHASE2_PLAN.md).
 > Checker: `verif/tb/cvxif_cdfg/cdfg_provider_checker.sv`.
 > Reference provider (template): `verif/tb/cvxif_cdfg/cdfg_prov_ref.sv`.
-> Self-test: `bash verif/regress/autoisa_direct_ci_provider_contract.sh`.
+> Self-test: `bash verif/regress/autoisa_direct_ci_provider_contract.sh`; it also runs as stage
+> `[3/3]` of `verif/regress/run_autoisa_direct_ci_all.sh`.
+> Status (2026-11-12): contract, checker, reference provider and self-test are done and passing.
+> **No provider is connected to the engine yet** — `cdfg_engine.sv` is unchanged from Phase 1;
+> the engine-side wiring in §5 is the specification for plan step 3.
 
 A **provider** is the RTL that computes one CDFG. The shared engine owns everything
 else (queue, dispatch, commit/kill, result buffer, tracing, job identity). This
@@ -119,6 +123,10 @@ Consequences to carry into the refactor:
    not add it to `core/Flist.*`). It is procedural + `$fatal` on purpose:
    Verilator evaluates concurrent assertions only with `--assert`, which neither the
    cdfg unit-test script nor the core Makefile passes.
+   The checker is already listed in `verif/tb/cvxif_cdfg/Flist.cdfg` so the engine unit
+   testbench can use it, but `cdfg_tb.sv` does not instantiate it yet: do that on the
+   engine-provider boundary as the first act of plan step 3, so a mis-wired `abort_i`
+   (the stale-`killed` hazard in §5) fails as a C2 violation instead of a hang.
 2. Drive it with a protocol-legal engine model. `cdfg_provider_contract_tb.sv` is a
    template: random start / late ack / abort in every state, scrambled operands,
    a scoreboard for result and exact latency, and a coverage floor.

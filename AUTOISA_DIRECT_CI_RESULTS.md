@@ -16,12 +16,23 @@
 ### 1.1 The one command
 
 ```bash
-export RISCV=(Your RISCV toolchain installation directory) e.g. /home/tt/cva6toolchain
+source .venv/bin/activate        # sets RISCV, Verilator 5.008, Spike, ... (AUTOISA_DIRECT_CI_SETUP.md)
 bash verif/regress/run_autoisa_direct_ci_all.sh
 ```
 
+Without the venv, at least `RISCV` (toolchain directory), `CV_SW_PREFIX`, Verilator 5.008 and
+Spike must be provided by hand; see [`AUTOISA_DIRECT_CI_SETUP.md`](./AUTOISA_DIRECT_CI_SETUP.md).
+
 Runs the unit TB + all directed/randomized/overlap tests (built with
-`+define+CDFG_EVENT_TRACE`) and writes `results/autoisa_direct_ci/{events,*** latency,overlap}.csv`. Exit 0 only if every unit case and every directed test passes.
+`+define+CDFG_EVENT_TRACE`) and writes `results/autoisa_direct_ci/{events,*** latency,overlap}.csv`.
+Since Phase 2 step 1 it also runs, as a third stage, the provider contract self-test
+(`autoisa_direct_ci_provider_contract.sh`). Exit 0 only if every unit case, every directed
+test and the contract self-test pass.
+
+**Re-verified 2026-11-12** on the current machine (Ubuntu 24.04, toolchain at
+`/home/user/cva6toolchain`, freshly built Verilator 5.008 and Spike): 332 unit checks, all five
+full-core tests `SUCCESS`, and all seven CSVs byte-identical to the committed ones. This run is
+the baseline (step 0) for Phase 2.
 
 ### 1.2 Engine latency — verified via in-engine event instrumentation (Task 6)
 
@@ -88,7 +99,9 @@ engine. The §8.5 job state machine is modeled as `commit_seen`/`killed` flags.
 ## 4. Files added by the verification layer
 
 - `verif/tb/cvxif_cdfg/` — `cdfg_tb.sv` (engine unit TB), `cdfg_tb_main.cpp`
-  (C++ clk driver), `Flist.cdfg`, `run.sh`.
+  (C++ clk driver), `Flist.cdfg`, `run.sh`. The Verilator output directory `obj_dir/` was
+  committed by mistake (machine-specific paths) and has been removed from git; `run.sh` now
+  builds in the git-ignored `tools/cdfg_tb_obj` (override with `CDFG_TB_OBJDIR`).
 - `verif/tests/custom/cv_xif/autoisa_direct_ci_correctness.c` — randomized delay.
 - `verif/tests/custom/cv_xif/autoisa_direct_ci_overlap.S` — overlap/sweep.
 - `verif/tests/custom/cv_xif/cdfg_events_to_csv.py` — events/latency/overlap → CSV.
@@ -97,6 +110,11 @@ engine. The §8.5 job state machine is modeled as `commit_seen`/`killed` flags.
 - Reports: `results/autoisa_direct_ci/{events,*** latency,overlap}.csv`.
 
 ## 5. Follow-on work (post-Phase-1)
+
+Item 4 (real, configurable CDFG datapaths) is now Phase 2: see
+[`AUTOISA_DIRECT_CI_PHASE2_PLAN.md`](./AUTOISA_DIRECT_CI_PHASE2_PLAN.md) for the plan and its
+current status. Multi-engine concurrency and items 1-3 are not in Phase 2 scope.
+
 1. Fix the core's CV-X-IF rs3 forwarding under RAW so randomized `cus_cdfg_demo`
    can run through the full core (currently engine-direct only).
 2. Full-core `commit_kill` generation + a controlled misprediction rollback test.
