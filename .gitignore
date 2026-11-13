@@ -57,3 +57,6 @@ Bender.lock
 /verif/sim/encaps.traces
 /verif/sim/iti.traces
 /verif/sim/verilator.fst.hier
+
+# Verilator build output of the cdfg unit testbench (builds go to tools/ by default)
+/verif/tb/cvxif_cdfg/obj_dir/

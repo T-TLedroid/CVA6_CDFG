@@ -16,7 +16,7 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"   # repo root
 cd "$REPO"
 
 VL="${VERILATOR:-tools/verilator-v5.008/bin/verilator}"
-OBJDIR="verif/tb/cvxif_cdfg/obj_dir"
+OBJDIR="${CDFG_TB_OBJDIR:-$REPO/tools/cdfg_tb_obj}"
 DEFINES="${DEFINES:-}"
 
 echo "[run.sh] building cdfg_tb with $VL"
