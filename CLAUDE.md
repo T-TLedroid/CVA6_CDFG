@@ -90,13 +90,21 @@ make clean
 
 ```bash
 # The one regression command: engine unit TB (332 checks), 5 full-core tests on cv32a65x
-# with CSV reports, and the Phase-2 provider contract self-test. ~1.5 min.
+# with CSV reports, and the Phase-2 stages: provider contract self-test, CDFG
+# configuration checks, engine equivalence against the frozen Phase-1 engine. ~2.5 min.
 bash verif/regress/run_autoisa_direct_ci_all.sh
+
+# CDFG table -> generated package. Edit config/cdfg/cdfg_table.yaml, never the package.
+python3 util/gen_cdfg_cfg.py            # rewrites core/cvxif_example/include/cdfg_cfg_pkg.sv
+python3 util/gen_cdfg_cfg.py --list     # ids, providers, .insn line per CDFG
 ```
 
 It must stay green after every change to `core/cvxif_example/`, and
 `results/autoisa_direct_ci/*.csv` must stay byte-identical (`git status --short results/`)
-unless a change is meant to alter timing. Documents:
+unless a change is meant to alter timing. `verif/tb/cvxif_cdfg/cdfg_engine_phase1_ref.sv` is
+the frozen Phase-1 engine the equivalence stage compares against; never edit it. Since Phase 2
+step 3 the engine (`cdfg_engine.sv`) holds no datapath: computation lives in providers
+(`cdfg_prov_*.sv`) behind the provider contract. Documents:
 
 - `AUTOISA_DIRECT_CI_TUTORIAL.md` (spec), `AUTOISA_DIRECT_CI_DESIGN.md`, `AUTOISA_DIRECT_CI_RESULTS.md` — Phase 1
 - `AUTOISA_DIRECT_CI_PHASE2_PLAN.md` — Phase 2 plan and current status (configuration-driven CDFG providers)

@@ -7,6 +7,9 @@
 #   2. mutations  : each +VIOL=n corrupts what the checker sees -> the run must
 #                   die with "CONTRACT VIOLATION <expected rule>". A mutation that
 #                   is not caught, or caught by the wrong rule, fails the script.
+#   3. real providers : every provider used by the engine (today:
+#                   cdfg_prov_legacy) under the same random driver, checker and
+#                   a scoreboard of its result and exact latency -> must PASS.
 #
 # Builds into $CDFG_PROV_OBJDIR (default tools/cdfg_provider_contract_obj, which
 # is git-ignored). Exit status 0 only if everything behaves as described.
@@ -26,7 +29,9 @@ echo "=== AutoISA Direct-CI provider contract self-test ==="
 echo "[provider_contract] building with $VL"
 rm -rf "$OBJDIR"
 if ! "$VL" --binary --timing -Mdir "$OBJDIR" --top-module cdfg_provider_contract_tb \
+     "$REPO/core/cvxif_example/include/cvxif_instr_pkg.sv" \
      "$TBDIR/cdfg_provider_checker.sv" "$TBDIR/cdfg_prov_ref.sv" \
+     "$REPO/core/cvxif_example/cdfg_prov_legacy.sv" \
      "$TBDIR/cdfg_provider_contract_tb.sv" \
      -Wno-UNUSED -Wno-WIDTH -Wno-DECLFILENAME -Wno-TIMESCALEMOD -Wno-fatal \
      > "$OBJDIR.build.log" 2>&1; then
@@ -36,12 +41,19 @@ BIN="$OBJDIR/Vcdfg_provider_contract_tb"
 
 rc=0
 
-echo "--- legal run (+VIOL=0) ---"
-if out="$("$BIN" +VIOL=0 2>&1)" && grep -q "provider_contract\] PASS" <<<"$out"; then
-  grep "provider_contract\]" <<<"$out"
-else
-  echo "FAILED: legal run"; echo "$out" | tail -15; rc=1
-fi
+# legal_run <dut> <cycles>
+legal_run() {
+  local out
+  if out="$("$BIN" +VIOL=0 +DUT="$1" +NCYC="$2" 2>&1)" \
+       && grep -q "provider_contract\] PASS (cdfg_prov_$1," <<<"$out"; then
+    grep "provider_contract\]" <<<"$out"
+  else
+    echo "FAILED: legal run of cdfg_prov_$1"; echo "$out" | tail -15; rc=1
+  fi
+}
+
+echo "--- legal run, reference provider ---"
+legal_run ref 20000
 
 # mutation -> expected rule
 declare -A EXPECT=([1]=C6 [2]=C6 [3]=C4 [4]=C4 [5]=C5 [6]=C1 [7]=C3 [8]=C2)
@@ -56,6 +68,9 @@ for n in 1 2 3 4 5 6 7 8; do
     rc=1
   fi
 done
+
+echo "--- legal run, providers used by the engine ---"
+legal_run legacy 200000
 
 if [ $rc -eq 0 ]; then echo "=== provider contract self-test: PASS ==="; else echo "=== provider contract self-test: FAIL ==="; fi
 exit $rc

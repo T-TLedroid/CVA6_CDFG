@@ -69,6 +69,17 @@ module cdfg_tb (
       .result_data_o(result_data), .result_rd_o(result_rd), .result_we_o(result_we)
   );
 
+  // Provider contract (AUTOISA_DIRECT_CI_PROVIDER_CONTRACT.md) on the boundary
+  // between the engine and its provider. Passive; $fatal on a violation.
+  cdfg_provider_checker #(
+      .XLEN(32), .STATUS_W(1), .NAME("cdfg_engine.i_provider")
+  ) i_contract_chk (
+      .clk_i(clk), .rst_ni(rst_n),
+      .start_i(dut.prov_start), .abort_i(dut.prov_abort), .ack_i(dut.prov_ack),
+      .idle_i(dut.prov_idle), .done_i(dut.prov_done),
+      .result_i(dut.prov_result), .status_i(dut.prov_status)
+  );
+
   // ---- result monitor + expected-value storage ----
   // seen[jid]==1 once a result for jid has transferred (result_valid && result_ready).
   id_t         next_id;

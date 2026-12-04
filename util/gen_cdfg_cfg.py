@@ -1,0 +1,575 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0
+"""Generate the AutoISA Direct-CI CDFG configuration package.
+
+Reads config/cdfg/cdfg_table.yaml (the source of truth, see the comments there
+for the schema), validates it, and writes
+core/cvxif_example/include/cdfg_cfg_pkg.sv.
+
+    python3 util/gen_cdfg_cfg.py            # (re)generate
+    python3 util/gen_cdfg_cfg.py --check    # exit 1 if the committed file is stale
+    python3 util/gen_cdfg_cfg.py --list     # print the table and .insn templates
+
+The generated package is committed, so building the RTL never needs Python.
+"""
+
+import argparse
+import ast
+import difflib
+import itertools
+import os
+import re
+import sys
+import textwrap
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DEFAULT_YAML = os.path.join(REPO, "config", "cdfg", "cdfg_table.yaml")
+DEFAULT_SV = os.path.join(REPO, "core", "cvxif_example", "include", "cdfg_cfg_pkg.sv")
+
+SCHEMA_VERSION = 1
+XLEN_FOR_CHECKS = 32
+
+# The CVA6 decoder routes instr[31:27] to the CV-X-IF rs3 port only for these
+# opcodes (core/decoder.sv, imm_select); any other opcode gets the rd field.
+R4_OPCODES = {"MADD": 0b1000011, "MSUB": 0b1000111, "NMSUB": 0b1001011, "NMADD": 0b1001111}
+
+ID_FIELD = (14, 12)      # funct3
+PARAM_FIELD = (31, 25)   # funct7 (funct2 = [26:25] when rs3 is an operand)
+PARAM_BITS_WITH_RS3 = 2
+REGS = ("rs1", "rs2", "rs3")
+RESERVED_NAMES = ("rd",) + REGS
+OPCODE_MASK = 0x7F
+
+IDENT_LOWER = re.compile(r"^[a-z][a-z0-9_]*$")
+IDENT_UPPER = re.compile(r"^[A-Z][A-Z0-9_]*$")
+IDENT_SV = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
+
+
+class CfgError(Exception):
+    """The configuration table is invalid."""
+
+
+# --------------------------------------------------------------------------
+# Small helpers
+# --------------------------------------------------------------------------
+def _keys(where, node, required, optional=()):
+    if not isinstance(node, dict):
+        raise CfgError(f"{where}: expected a mapping, got {type(node).__name__}")
+    missing = [k for k in required if k not in node]
+    if missing:
+        raise CfgError(f"{where}: missing key(s) {', '.join(missing)}")
+    unknown = [k for k in node if k not in required and k not in optional]
+    if unknown:
+        raise CfgError(f"{where}: unknown key(s) {', '.join(map(str, unknown))}")
+
+
+def _int(where, value, lo=None, hi=None):
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise CfgError(f"{where}: expected an integer, got {value!r}")
+    if lo is not None and value < lo or hi is not None and value > hi:
+        raise CfgError(f"{where}: {value} is outside {lo}..{hi}")
+    return value
+
+
+def _bits32(where, text):
+    if not isinstance(text, str):
+        raise CfgError(f"{where}: expected a string of 32 bits (quote it), got {text!r}")
+    bits = text.replace("_", "")
+    if len(bits) != 32 or set(bits) - {"0", "1"}:
+        raise CfgError(f"{where}: expected 32 binary digits, got {text!r}")
+    return int(bits, 2)
+
+
+def fmt32(value):
+    """32-bit pattern in the grouping used by cvxif_instr_pkg.sv."""
+    b = f"{value:032b}"
+    return "32'b" + "_".join((b[0:5], b[5:7], b[7:12], b[12:17], b[17:18], b[18:20], b[20:25],
+                              b[25:32]))
+
+
+def patterns_overlap(a, b):
+    """True if some instruction matches both (instr, mask) patterns."""
+    return (a[0] ^ b[0]) & a[1] & b[1] == 0
+
+
+_BINOPS = {
+    ast.Add: lambda a, b: a + b, ast.Sub: lambda a, b: a - b, ast.Mult: lambda a, b: a * b,
+    ast.BitAnd: lambda a, b: a & b, ast.BitOr: lambda a, b: a | b,
+    ast.BitXor: lambda a, b: a ^ b, ast.LShift: lambda a, b: a << b,
+    ast.RShift: lambda a, b: a >> b,
+}
+_UNOPS = {ast.USub: lambda a: -a, ast.Invert: lambda a: ~a}
+
+
+def expr_names(where, text):
+    """Parse an expression and return the names it uses. Only integer
+    arithmetic (+ - * & | ^ << >> unary - ~) on names and constants is allowed."""
+    if not isinstance(text, str) or not text.strip():
+        raise CfgError(f"{where}: expected a non-empty expression string")
+    try:
+        tree = ast.parse(text, mode="eval")
+    except SyntaxError as exc:
+        raise CfgError(f"{where}: cannot parse {text!r}: {exc.msg}") from None
+    names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name):
+            names.add(node.id)
+        elif isinstance(node, ast.Constant):
+            if isinstance(node.value, bool) or not isinstance(node.value, int):
+                raise CfgError(f"{where}: only integer constants are allowed in {text!r}")
+        elif isinstance(node, ast.BinOp):
+            if type(node.op) not in _BINOPS:
+                raise CfgError(f"{where}: operator not allowed in {text!r}")
+        elif isinstance(node, ast.UnaryOp):
+            if type(node.op) not in _UNOPS:
+                raise CfgError(f"{where}: operator not allowed in {text!r}")
+        elif not isinstance(node, (ast.Expression, ast.Load, ast.operator, ast.unaryop)):
+            raise CfgError(f"{where}: {type(node).__name__} is not allowed in {text!r}")
+    return names
+
+
+def eval_expr(text, env, xlen=None):
+    """Evaluate a validated expression. With xlen, every intermediate value is
+    reduced modulo 2**xlen (register arithmetic)."""
+    wrap = (lambda v: v & ((1 << xlen) - 1)) if xlen else (lambda v: v)
+
+    def ev(node):
+        if isinstance(node, ast.Expression):
+            return ev(node.body)
+        if isinstance(node, ast.Constant):
+            return wrap(node.value)
+        if isinstance(node, ast.Name):
+            return wrap(env[node.id])
+        if isinstance(node, ast.UnaryOp):
+            return wrap(_UNOPS[type(node.op)](ev(node.operand)))
+        lhs, rhs = ev(node.left), ev(node.right)
+        if isinstance(node.op, (ast.LShift, ast.RShift)) and rhs > 64:
+            raise CfgError(f"shift by {rhs} in {text!r}")
+        return wrap(_BINOPS[type(node.op)](lhs, rhs))
+
+    return ev(ast.parse(text, mode="eval"))
+
+
+# --------------------------------------------------------------------------
+# Validation: raw YAML -> normalized table
+# --------------------------------------------------------------------------
+def _validate_class(raw):
+    _keys("class", raw, ("name", "opcode", "id_field", "param_field"), ("reserved_ids",))
+    if not isinstance(raw["name"], str) or not IDENT_UPPER.match(raw["name"]):
+        raise CfgError(f"class.name: {raw['name']!r} must be an UPPER_CASE identifier")
+    if raw["opcode"] not in R4_OPCODES:
+        raise CfgError(
+            f"class.opcode: {raw['opcode']!r} is not one of {', '.join(R4_OPCODES)}. The CVA6 "
+            "decoder only delivers rs3 from instr[31:27] for these opcodes")
+    for key, want in (("id_field", ID_FIELD), ("param_field", PARAM_FIELD)):
+        _keys(f"class.{key}", raw[key], ("msb", "lsb"))
+        got = (raw[key]["msb"], raw[key]["lsb"])
+        if got != want:
+            raise CfgError(f"class.{key}: schema version {SCHEMA_VERSION} only supports "
+                           f"[{want[0]}:{want[1]}], got [{got[0]}:{got[1]}]")
+    id_width = ID_FIELD[0] - ID_FIELD[1] + 1
+    reserved = raw.get("reserved_ids", [])
+    if not isinstance(reserved, list):
+        raise CfgError("class.reserved_ids: expected a list")
+    for r in reserved:
+        _int("class.reserved_ids", r, 0, (1 << id_width) - 1)
+    return {
+        "name": raw["name"],
+        "opcode_name": raw["opcode"],
+        "opcode": R4_OPCODES[raw["opcode"]],
+        "id_width": id_width,
+        "param_width": PARAM_FIELD[0] - PARAM_FIELD[1] + 1,
+        "reserved_ids": sorted(set(reserved)),
+    }
+
+
+def _validate_cdfg(where, raw, cls):
+    _keys(where, raw,
+          ("id", "name", "mnemonic", "provider", "operands", "params", "result", "latency"),
+          ("description", "reference", "legacy_alias"))
+    c = {}
+    c["id"] = _int(f"{where}.id", raw["id"], 0, (1 << cls["id_width"]) - 1)
+    if c["id"] in cls["reserved_ids"]:
+        raise CfgError(f"{where}.id: {c['id']} is reserved (class.reserved_ids)")
+    for key, rx, what in (("name", IDENT_LOWER, "a lower_snake_case identifier"),
+                          ("mnemonic", IDENT_LOWER, "a lower_snake_case identifier"),
+                          ("provider", IDENT_SV, "a SystemVerilog identifier")):
+        if not isinstance(raw[key], str) or not rx.match(raw[key]):
+            raise CfgError(f"{where}.{key}: {raw[key]!r} must be {what}")
+        c[key] = raw[key]
+    c["description"] = " ".join(str(raw.get("description", "")).split())
+
+    # ---- operands --------------------------------------------------------
+    if not isinstance(raw["operands"], list) or len(raw["operands"]) > len(REGS):
+        raise CfgError(f"{where}.operands: expected a list of at most {len(REGS)} entries")
+    c["operands"] = []
+    for i, op in enumerate(raw["operands"]):
+        _keys(f"{where}.operands[{i}]", op, ("reg", "name"))
+        if op["reg"] not in REGS:
+            raise CfgError(f"{where}.operands[{i}].reg: {op['reg']!r} is not one of "
+                           f"{', '.join(REGS)}")
+        if not isinstance(op["name"], str) or not IDENT_LOWER.match(op["name"]):
+            raise CfgError(f"{where}.operands[{i}].name: {op['name']!r} must be a "
+                           "lower_snake_case identifier")
+        c["operands"].append({"reg": op["reg"], "name": op["name"]})
+    regs = [op["reg"] for op in c["operands"]]
+    if regs != sorted(set(regs)):
+        raise CfgError(f"{where}.operands: registers must be unique and in rs1, rs2, rs3 "
+                       f"order (the provider sees operands_i[0..2] = rs1, rs2, rs3), got {regs}")
+    c["register_read"] = sum(1 << REGS.index(r) for r in regs)
+    c["uses_rs3"] = "rs3" in regs
+
+    # ---- params ----------------------------------------------------------
+    budget = PARAM_BITS_WITH_RS3 if c["uses_rs3"] else cls["param_width"]
+    if not isinstance(raw["params"], list):
+        raise CfgError(f"{where}.params: expected a list (use [] for none)")
+    c["params"], lsb = [], 0
+    for i, p in enumerate(raw["params"]):
+        _keys(f"{where}.params[{i}]", p, ("name", "width"), ("values",))
+        if not isinstance(p["name"], str) or not IDENT_LOWER.match(p["name"]):
+            raise CfgError(f"{where}.params[{i}].name: {p['name']!r} must be a "
+                           "lower_snake_case identifier")
+        width = _int(f"{where}.params[{i}].width", p["width"], 1, cls["param_width"])
+        values = p.get("values", list(range(1 << width)))
+        if not isinstance(values, list) or not values:
+            raise CfgError(f"{where}.params[{i}].values: expected a non-empty list")
+        for v in values:
+            _int(f"{where}.params[{i}].values", v, 0, (1 << width) - 1)
+        if len(set(values)) != len(values):
+            raise CfgError(f"{where}.params[{i}].values: duplicate value")
+        c["params"].append({"name": p["name"], "width": width, "lsb": lsb, "values": values})
+        lsb += width
+    c["param_width"] = lsb
+    if lsb > budget:
+        raise CfgError(
+            f"{where}.params: {lsb} parameter bits, but only {budget} are available "
+            + ("because rs3 is an operand (instr[26:25])" if c["uses_rs3"] else "(instr[31:25])"))
+    c["param_mask"] = (1 << lsb) - 1
+    names = [op["name"] for op in c["operands"]] + [p["name"] for p in c["params"]]
+    if len(set(names)) != len(names):
+        raise CfgError(f"{where}: operand and parameter names must be unique, got {names}")
+    for nm in names:
+        if nm in RESERVED_NAMES or re.match(r"^x[0-9]+$", nm):
+            raise CfgError(f"{where}: {nm!r} is a register name and cannot be used as an "
+                           "operand or parameter name")
+
+    # ---- result / expressions --------------------------------------------
+    _keys(f"{where}.result", raw["result"], ("writeback", "status_width"))
+    if not isinstance(raw["result"]["writeback"], bool):
+        raise CfgError(f"{where}.result.writeback: expected true or false")
+    c["writeback"] = raw["result"]["writeback"]
+    c["status_width"] = _int(f"{where}.result.status_width", raw["result"]["status_width"], 0, 8)
+    if c["writeback"] and "reference" not in raw:
+        raise CfgError(f"{where}: 'reference' is required when result.writeback is true")
+    for key in ("reference", "latency"):
+        if key not in raw:
+            c[key] = None
+            continue
+        used = expr_names(f"{where}.{key}", raw[key])
+        if used - set(names):
+            raise CfgError(f"{where}.{key}: unknown name(s) {', '.join(sorted(used - set(names)))}"
+                           f" in {raw[key]!r} (known: {', '.join(names) or 'none'})")
+        c[key] = raw[key].strip()
+    # Latency must be at least one cycle for every legal parameter combination
+    # (operands sampled at a few corner values).
+    full = (1 << XLEN_FOR_CHECKS) - 1
+    for pvals in itertools.product(*[p["values"] for p in c["params"]]):
+        for sample in (0, 1, full):
+            env = {op["name"]: sample for op in c["operands"]}
+            env.update({p["name"]: v for p, v in zip(c["params"], pvals)})
+            if eval_expr(c["latency"], env) < 1:
+                raise CfgError(f"{where}.latency: {c['latency']!r} is below 1 cycle for {env}")
+            if c["reference"] is not None:
+                eval_expr(c["reference"], env, XLEN_FOR_CHECKS)
+
+    # ---- class encoding --------------------------------------------------
+    # Parameter-field bits the CDFG does not declare must be zero. When rs3 is
+    # an operand, instr[31:27] is the register number and stays don't-care.
+    owned = PARAM_BITS_WITH_RS3 if c["uses_rs3"] else cls["param_width"]
+    must_be_zero = ((1 << owned) - 1) & ~c["param_mask"]
+    c["instr"] = cls["opcode"] | (c["id"] << ID_FIELD[1])
+    c["mask"] = OPCODE_MASK | (((1 << cls["id_width"]) - 1) << ID_FIELD[1]) \
+        | (must_be_zero << PARAM_FIELD[1])
+
+    # ---- legacy alias ----------------------------------------------------
+    c["alias"] = None
+    if "legacy_alias" in raw:
+        aw = f"{where}.legacy_alias"
+        _keys(aw, raw["legacy_alias"], ("instr", "mask"))
+        a_instr = _bits32(f"{aw}.instr", raw["legacy_alias"]["instr"])
+        a_mask = _bits32(f"{aw}.mask", raw["legacy_alias"]["mask"])
+        if a_instr & ~a_mask:
+            raise CfgError(f"{aw}: instr has bits set outside mask")
+        if a_mask & OPCODE_MASK != OPCODE_MASK:
+            raise CfgError(f"{aw}: mask must fix the whole opcode, instr[6:0]")
+        # The alias must carry the parameters in the same bits as the class
+        # encoding, so one extraction rule (instr[31:25] & param_mask) serves both.
+        got = (a_mask >> PARAM_FIELD[1]) & ((1 << owned) - 1)
+        if got != must_be_zero:
+            raise CfgError(
+                f"{aw}: mask[{PARAM_FIELD[1] + owned - 1}:{PARAM_FIELD[1]}] is {got:0{owned}b} but "
+                f"the declared parameters require {must_be_zero:0{owned}b} (parameter bits "
+                "don't-care, all other bits fixed to 0)")
+        if c["uses_rs3"] and (a_mask >> 27) & 0x1F:
+            raise CfgError(f"{aw}: mask fixes instr[31:27], which is the rs3 operand")
+        for reg, lsb_pos in (("rs1", 15), ("rs2", 20)):
+            if reg in regs and (a_mask >> lsb_pos) & 0x1F:
+                raise CfgError(f"{aw}: mask fixes the {reg} operand field")
+        if c["writeback"] and (a_mask >> 7) & 0x1F:
+            raise CfgError(f"{aw}: mask fixes the rd field of a writeback instruction")
+        c["alias"] = (a_instr, a_mask)
+    return c
+
+
+def validate(raw):
+    """Validate the parsed YAML document and return the normalized table."""
+    _keys("top level", raw, ("schema_version", "class", "cdfgs"))
+    if raw["schema_version"] != SCHEMA_VERSION:
+        raise CfgError(f"schema_version: this generator supports {SCHEMA_VERSION}, "
+                       f"got {raw['schema_version']!r}")
+    cls = _validate_class(raw["class"])
+    if not isinstance(raw["cdfgs"], list) or not raw["cdfgs"]:
+        raise CfgError("cdfgs: expected a non-empty list")
+    cdfgs = [_validate_cdfg(f"cdfgs[{i}]", c, cls) for i, c in enumerate(raw["cdfgs"])]
+    cdfgs.sort(key=lambda c: c["id"])
+    for key in ("id", "name", "mnemonic"):
+        seen = {}
+        for c in cdfgs:
+            if c[key] in seen:
+                raise CfgError(f"duplicate {key} {c[key]!r} ({seen[c[key]]} and {c['name']})")
+            seen[c[key]] = c["name"]
+    # No instruction may decode to two CDFGs.
+    pats = [(f"{c['name']} (class)", (c["instr"], c["mask"])) for c in cdfgs]
+    pats += [(f"{c['name']} (legacy alias)", c["alias"]) for c in cdfgs if c["alias"]]
+    for (na, pa), (nb, pb) in itertools.combinations(pats, 2):
+        if patterns_overlap(pa, pb):
+            raise CfgError(f"encodings of {na} and {nb} overlap")
+    return {"class": cls, "cdfgs": cdfgs}
+
+
+def load(path):
+    try:
+        import yaml
+    except ImportError:
+        raise CfgError("PyYAML is not installed (activate the repo venv: "
+                       "source .venv/bin/activate)") from None
+    with open(path, encoding="utf-8") as f:
+        try:
+            raw = yaml.safe_load(f)
+        except yaml.YAMLError as exc:
+            raise CfgError(f"{path}: {exc}") from None
+    return validate(raw)
+
+
+# --------------------------------------------------------------------------
+# Rendering
+# --------------------------------------------------------------------------
+def insn_template(c, cls):
+    """GNU as .insn line that assembles the class encoding of a CDFG."""
+    regs = {op["reg"] for op in c["operands"]}
+    param = " | ".join(f"({p['name']} << {p['lsb']})" if p["lsb"] else p["name"]
+                       for p in c["params"]) or "0"
+    args = [cls["opcode_name"], f"0x{c['id']:x}", param, "rd" if c["writeback"] else "x0",
+            "rs1" if "rs1" in regs else "x0", "rs2" if "rs2" in regs else "x0"]
+    if c["uses_rs3"]:
+        args.append("rs3")
+    return ".insn r " + ", ".join(args)
+
+
+def render_sv(table, yaml_rel="config/cdfg/cdfg_table.yaml"):
+    cls, cdfgs = table["class"], table["cdfgs"]
+    n = len(cdfgs)
+    idw, pw = cls["id_width"], cls["param_width"]
+    idxw = max(1, (n - 1).bit_length())
+    statw = max(1, max(c["status_width"] for c in cdfgs))
+    out = []
+    w = out.append
+
+    w("// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0")
+    w("//")
+    w("// GENERATED FILE -- DO NOT EDIT.")
+    w(f"// Source : {yaml_rel}")
+    w("// Tool   : util/gen_cdfg_cfg.py   (python3 util/gen_cdfg_cfg.py --check verifies it)")
+    w("//")
+    w("// AutoISA Direct-CI CDFG configuration table (Phase 2). One entry per CDFG the")
+    w("// Direct-CI engine can execute; decode, dispatch and tracing are driven by it.")
+    w("//")
+    w(f"// Class encoding: opcode {cls['opcode_name']} (7'b{cls['opcode']:07b}), cdfg_id = "
+      f"instr[{ID_FIELD[0]}:{ID_FIELD[1]}],")
+    w(f"// parameters = instr[{PARAM_FIELD[0]}:{PARAM_FIELD[1]}] (only instr[26:25] when rs3 is "
+      "an operand).")
+    if cls["reserved_ids"]:
+        w(f"// Reserved ids: {', '.join(map(str, cls['reserved_ids']))}.")
+    w("//")
+    w("//   id  name        provider          operands       params")
+    for c in cdfgs:
+        ops = ",".join(op["reg"] for op in c["operands"]) or "-"
+        prm = ",".join(f"{p['name']}[{p['width']}]" for p in c["params"]) or "-"
+        w(f"//   {c['id']:<3} {c['name']:<11} {c['provider']:<17} {ops:<14} {prm}")
+    w("")
+    w("package cdfg_cfg_pkg;")
+    w("")
+    w(f"  localparam int unsigned CdfgIdWidth = {idw};")
+    w(f"  localparam int unsigned CdfgParamWidth = {pw};")
+    w(f"  localparam int unsigned CdfgStatusWidth = {statw};")
+    w(f"  localparam int unsigned NbCdfg = {n};")
+    w(f"  localparam int unsigned CdfgIdxWidth = {idxw};")
+    w(f"  localparam logic [6:0] CdfgClassOpcode = 7'b{cls['opcode']:07b};  // "
+      f"{cls['opcode_name']}")
+    w("")
+    w("  typedef logic [CdfgIdWidth-1:0] cdfg_id_t;")
+    w("  typedef logic [CdfgIdxWidth-1:0] cdfg_idx_t;")
+    w("  typedef logic [CdfgParamWidth-1:0] cdfg_param_t;")
+    w("")
+    w("  // Stable identity of each CDFG (the value of the instruction's id field).")
+    for c in cdfgs:
+        w(f"  localparam cdfg_id_t CDFG_ID_{c['name'].upper()} = {idw}'d{c['id']};")
+    w("")
+    w("  // Position of each CDFG in CdfgCfg (dense; used to index the providers).")
+    for i, c in enumerate(cdfgs):
+        w(f"  localparam int unsigned CDFG_IDX_{c['name'].upper()} = {i};")
+    w("")
+    w("  typedef struct packed {")
+    w("    cdfg_id_t    id;")
+    w("    logic [31:0] instr;          // class encoding: (instr_i & mask) == instr")
+    w("    logic [31:0] mask;")
+    w("    logic        has_alias;      // a Phase-1 encoding also decodes to this CDFG")
+    w("    logic [31:0] alias_instr;")
+    w("    logic [31:0] alias_mask;")
+    w("    logic [2:0]  register_read;  // {rs3, rs2, rs1}")
+    w("    logic        writeback;")
+    w("    cdfg_param_t param_mask;     // valid bits of instr[31:25]")
+    w("    logic [3:0]  param_width;")
+    w("    logic [3:0]  status_width;")
+    w("  } cdfg_cfg_t;")
+    w("")
+    w("  localparam cdfg_cfg_t CdfgCfg[NbCdfg] = '{")
+    for i, c in enumerate(cdfgs):
+        a_instr, a_mask = c["alias"] if c["alias"] else (0, 0)
+        w("      '{")
+        w(f"          // [{i}] {c['mnemonic']} -> {c['provider']}")
+        for line in textwrap.wrap(c["description"], 84):
+            w(f"          //   {line}")
+        if c["reference"] is not None:
+            w(f"          //   rd      = {c['reference']}")
+        w(f"          //   latency = {c['latency']}")
+        w(f"          //   {insn_template(c, cls)}")
+        w(f"          id: {idw}'d{c['id']},")
+        w(f"          instr: {fmt32(c['instr'])},")
+        w(f"          mask: {fmt32(c['mask'])},")
+        w(f"          has_alias: 1'b{int(bool(c['alias']))},")
+        w(f"          alias_instr: {fmt32(a_instr)},")
+        w(f"          alias_mask: {fmt32(a_mask)},")
+        w(f"          register_read: 3'b{c['register_read']:03b},")
+        w(f"          writeback: 1'b{int(c['writeback'])},")
+        w(f"          param_mask: {pw}'b{c['param_mask']:0{pw}b},")
+        w(f"          param_width: 4'd{c['param_width']},")
+        w(f"          status_width: 4'd{c['status_width']}")
+        w("      }" + ("," if i != n - 1 else ""))
+    w("  };")
+    w("")
+    w("  typedef struct packed {")
+    w("    logic        hit;       // the instruction is one of the configured CDFGs")
+    w("    logic        is_alias;  // matched through a Phase-1 legacy encoding")
+    w("    cdfg_idx_t   idx;       // index into CdfgCfg")
+    w("    cdfg_id_t    id;")
+    w("    cdfg_param_t param;     // instr[31:25] & param_mask")
+    w("  } cdfg_dec_t;")
+    w("")
+    w("  // Decode an instruction against the table. Encodings never overlap (checked")
+    w("  // by the generator), so at most one entry matches.")
+    w("  function automatic cdfg_dec_t cdfg_decode(input logic [31:0] instr);")
+    w("    cdfg_dec_t d;")
+    w("    d = '0;")
+    w("    for (int unsigned i = 0; i < NbCdfg; i++) begin")
+    w("      if (((instr & CdfgCfg[i].mask) == CdfgCfg[i].instr) ||")
+    w("          (CdfgCfg[i].has_alias &&")
+    w("           ((instr & CdfgCfg[i].alias_mask) == CdfgCfg[i].alias_instr))) begin")
+    w("        d.hit      = 1'b1;")
+    w("        d.is_alias = ((instr & CdfgCfg[i].mask) != CdfgCfg[i].instr);")
+    w("        d.idx      = cdfg_idx_t'(i);")
+    w("        d.id       = CdfgCfg[i].id;")
+    w(f"        d.param    = instr[{PARAM_FIELD[0]}:{PARAM_FIELD[1]}] & CdfgCfg[i].param_mask;")
+    w("      end")
+    w("    end")
+    w("    return d;")
+    w("  endfunction")
+    w("")
+    w("`ifndef SYNTHESIS")
+    w("  // Name printed by the event trace (matches the Phase-1 opcode names).")
+    w("  function automatic string cdfg_name(input cdfg_id_t id);")
+    w("    case (id)")
+    for c in cdfgs:
+        w(f"      CDFG_ID_{c['name'].upper()}: return \"{c['name'].upper()}\";")
+    w("      default: return \"UNKNOWN\";")
+    w("    endcase")
+    w("  endfunction")
+    w("`endif")
+    w("")
+    w("endpackage")
+    return "\n".join(out) + "\n"
+
+
+def render_list(table):
+    cls = table["class"]
+    lines = [f"class {cls['name']}: opcode {cls['opcode_name']} (7'b{cls['opcode']:07b}), "
+             f"id = instr[{ID_FIELD[0]}:{ID_FIELD[1]}], reserved ids {cls['reserved_ids']}"]
+    for c in table["cdfgs"]:
+        lines.append(f"  id {c['id']}  {c['mnemonic']:<16} provider {c['provider']}")
+        lines.append(f"        {insn_template(c, cls)}")
+        if c["alias"]:
+            lines.append(f"        legacy alias {fmt32(c['alias'][0])}")
+            lines.append(f"                mask {fmt32(c['alias'][1])}")
+    return "\n".join(lines)
+
+
+# --------------------------------------------------------------------------
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--yaml", default=DEFAULT_YAML, help="configuration table")
+    ap.add_argument("--sv-out", default=DEFAULT_SV, help="generated SystemVerilog package")
+    ap.add_argument("--check", action="store_true",
+                    help="do not write; exit 1 if the generated file is missing or stale")
+    ap.add_argument("--list", action="store_true", help="print the table and exit")
+    args = ap.parse_args(argv)
+
+    try:
+        table = load(args.yaml)
+    except (CfgError, OSError) as exc:
+        print(f"gen_cdfg_cfg: error: {exc}", file=sys.stderr)
+        return 2
+
+    if args.list:
+        print(render_list(table))
+        return 0
+
+    yaml_rel = os.path.relpath(os.path.abspath(args.yaml), REPO)
+    if yaml_rel.startswith(".."):
+        yaml_rel = os.path.basename(args.yaml)
+    text = render_sv(table, yaml_rel)
+    old = None
+    if os.path.exists(args.sv_out):
+        with open(args.sv_out, encoding="utf-8") as f:
+            old = f.read()
+    if args.check:
+        if old == text:
+            print(f"gen_cdfg_cfg: {os.path.relpath(args.sv_out, REPO)} is up to date "
+                  f"({len(table['cdfgs'])} CDFGs)")
+            return 0
+        print(f"gen_cdfg_cfg: {args.sv_out} is "
+              f"{'missing' if old is None else 'stale'}; run python3 util/gen_cdfg_cfg.py",
+              file=sys.stderr)
+        if old is not None:
+            sys.stderr.writelines(difflib.unified_diff(
+                old.splitlines(True), text.splitlines(True), "committed", "generated", n=1))
+        return 1
+    if old != text:
+        with open(args.sv_out, "w", encoding="utf-8") as f:
+            f.write(text)
+    print(f"gen_cdfg_cfg: {'wrote' if old != text else 'unchanged'} "
+          f"{os.path.relpath(args.sv_out, REPO)} ({len(table['cdfgs'])} CDFGs)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

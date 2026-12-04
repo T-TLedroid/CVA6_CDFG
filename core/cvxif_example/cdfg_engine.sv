@@ -9,34 +9,35 @@
 //
 // CDFG execution engine for the CV-X-IF example coprocessor.
 //
-// This is the Phase 1 "Direct-CI substrate" described in
-// AUTOISA_DIRECT_CI_TUTORIAL.md: a decoupled accept/execute/commit machine for
-// two custom ops, deliberately separated from the 1-cycle combinational
-// copro_alu (which keeps handling cus_add / cus_mac / ...).
+// This is the "Direct-CI substrate" described in AUTOISA_DIRECT_CI_TUTORIAL.md: a
+// decoupled accept/execute/commit machine, deliberately separated from the
+// 1-cycle combinational copro_alu (which keeps handling cus_add / cus_mac / ...).
 //
-//   cus_delay      : rd = rs1 after (1 << lat_sel) engine cycles
-//                    (pure latency probe -- isolates protocol/scheduling from
-//                     datapath complexity; tutorial §10 Task 1)
-//   cus_cdfg_demo  : rd = ((rs1 * rs2) + rs3) ^ (rs1 + rs3)
-//                    a small multi-node CDFG with two parallel paths and a
-//                    non-trivial critical path, executed as three stages, each
-//                    taking (1 << lat_sel) cycles:
-//                      stage 1 (parallel): n_mul = rs1*rs2  ||  n_addB = rs1+rs3
-//                      stage 2           : n_addA = n_mul + rs3
-//                      stage 3           : rd     = n_addA ^ n_addB
+// Since Phase 2 (AUTOISA_DIRECT_CI_PHASE2_PLAN.md, step 3) the engine contains no
+// datapath. It owns the job lifecycle only and hands the computation to a
+// provider through the contract in AUTOISA_DIRECT_CI_PROVIDER_CONTRACT.md:
 //
-// Structure (see the tutorial):
-//   request queue (depth 2) -> single execution engine -> result buffer (ready/valid)
+//   request queue (depth 2) -> provider (start / done / ack / abort) -> result buffer
 //   commit/kill job state keyed on {hartid, id}.
 //
 //   issue acceptance (queue_free_o) = request queue has a free entry
-//                                     (NOT !engine_busy)
+//                                     (NOT "provider idle")
 //   result_valid_o = compute_done && commit_seen && !killed
-//   A kill wins over engine_done in the same cycle.
+//   A kill wins over done in the same cycle.
 //   Kill handling by job state:
 //     QUEUED  -> dropped (never dispatched)
-//     RUNNING -> aborted (compute discarded)
+//     RUNNING -> provider aborted (compute discarded)
 //     DONE    -> buffered result deleted (never emitted)
+//
+// The engine never counts cycles: latency belongs to the provider. A job is
+// dispatched (start) when the engine slot and the result buffer are both free,
+// and its result is taken (ack) in the first cycle the provider reports done and
+// the buffer is free -- for the Phase-1 datapaths that is the same cycle the
+// old in-engine state machine finished, so timing is unchanged.
+//
+// The provider is cdfg_prov_legacy for now: the Phase-1 cus_delay and
+// cus_cdfg_demo datapaths, selected by opcode. One provider per CDFG and a
+// dispatcher replace it in later Phase-2 steps.
 //
 // In the real CVA6 core the CV-X-IF commit transaction is driven at issue time
 // (commit_kill is always 0 there), so a job sees its commit the same cycle it is
@@ -88,16 +89,6 @@ module cdfg_engine
   output logic             result_we_o
 );
 
-  // --------------------------------------------------------------------------
-  // Local helpers
-  // --------------------------------------------------------------------------
-
-  // (1 << lat_sel) engine cycles per delay / per CDFG stage. lat_sel 0..4 ->
-  // 1,2,4,8,16 (DELAY); 0..3 -> 1,2,4,8 per stage (CDFG_DEMO).
-  function automatic logic [5:0] lat_cycles(input logic [2:0] sel);
-    return 6'd1 << sel;
-  endfunction
-
   // rs3 operand: only meaningful with 3 register read ports.
   logic [XLEN-1:0] rs3_operand;
   generate
@@ -109,7 +100,7 @@ module cdfg_engine
   endgenerate
 
   // --------------------------------------------------------------------------
-  // Job descriptor carried through queue -> engine -> result
+  // Job descriptor held in the request queue until dispatch
   // --------------------------------------------------------------------------
   typedef struct packed {
     logic             valid;
@@ -157,22 +148,25 @@ module cdfg_engine
   assign queue_free_o = !q1_v;
 
   // --------------------------------------------------------------------------
-  // Execution engine slot
-  //
-  // DELAY     : E_RUN1 only                    -> rd = rs1
-  // CDFG_DEMO : E_RUN1 -> E_RUN2 -> E_RUN3     -> rd = ((rs1*rs2)+rs3) ^ (rs1+rs3)
-  //   stage 1 (E_RUN1, parallel): n_mul = rs1*rs2  ||  n_addB = rs1+rs3
-  //   stage 2 (E_RUN2)          : n_addA = n_mul + rs3
-  //   stage 3 (E_RUN3)          : result = n_addA ^ n_addB
+  // Engine slot: identity of the job that is inside the provider. The operands
+  // and parameters are handed to the provider in the start cycle and are not
+  // kept here.
   // --------------------------------------------------------------------------
-  typedef enum logic [2:0] {E_IDLE, E_RUN1, E_RUN2, E_RUN3, E_HOLD} eng_state_t;
-  eng_state_t    eng_state_q, eng_state_d;
-  job_t          eng_q, eng_d;
-  logic [5:0]    cnt_q, cnt_d;
-  logic [XLEN-1:0] mul_q, mul_d;     // CDFG stage1: n_mul  = rs1 * rs2
-  logic [XLEN-1:0] addb_q, addb_d;   // CDFG stage1: n_addB = rs1 + rs3
-  logic [XLEN-1:0] adda_q, adda_d;   // CDFG stage2: n_addA = n_mul + rs3
-  logic [XLEN-1:0] res_q, res_d;     // computed result held while waiting for slot
+  typedef struct packed {
+    logic             valid;        // a job is inside the provider
+    logic             commit_seen;  // a (non-kill) commit has been received
+    hartid_t          hartid;
+    id_t              id;
+    logic [4:0]       rd;
+  } run_t;
+  run_t eng_q, eng_d;
+
+  // Commit match on the running job.
+  logic eng_kill, eng_commit;
+  assign eng_kill   = commit_valid_i &&  commit_i.commit_kill && eng_q.valid &&
+                      (eng_q.hartid == commit_i.hartid) && (eng_q.id == commit_i.id);
+  assign eng_commit = commit_valid_i && !commit_i.commit_kill && eng_q.valid &&
+                      (eng_q.hartid == commit_i.hartid) && (eng_q.id == commit_i.id);
 
   // --------------------------------------------------------------------------
   // Optional event instrumentation (Task 6). Enable at build time by passing
@@ -182,13 +176,14 @@ module cdfg_engine
   // Prints one line per event, tagged by job id, so latencies are read directly
   // off the event stream:
   //   ACCEPT  -> job captured into the request queue
-  //   DISPAT  -> engine starts the job                (queue wait = DISPAT-ACCEPT)
+  //   DISPAT  -> provider started on the job          (queue wait = DISPAT-ACCEPT)
   //   DONE    -> compute finished (engine_lat inline) (engine_lat = DONE-DISPAT)
   //   RESULT  -> result handed to the host            (end-to-end = RESULT-ACCEPT)
   // --------------------------------------------------------------------------
 `ifdef CDFG_EVENT_TRACE
   logic [31:0] cyc_q;            // free-running cycle counter
   logic [31:0] eng_disp_cyc_q;   // dispatch cycle of the currently running job
+  logic        done_traced_q;    // DONE already printed for the running job
 `endif
 
   // Result buffer (depth 1).
@@ -211,71 +206,75 @@ module cdfg_engine
                        (rbuf_q.hartid == commit_i.hartid) && (rbuf_q.id == commit_i.id);
 
   // --------------------------------------------------------------------------
-  // Engine <-> result-buffer handshake
+  // Dispatch: queue head -> provider
   // --------------------------------------------------------------------------
   logic bbuf_free;       // result buffer can accept a fresh compute
   assign bbuf_free = !rbuf_q.valid;
 
-  // The engine takes (pops) the queue head when idle, the buffer is free, and
-  // the head is not a killed job.
-  logic eng_take_run;    // pop a live head into the engine
+  // The head leaves the queue when the engine slot and the result buffer are
+  // free: a live head is started on the provider, a killed head is dropped.
+  logic eng_take_run;    // pop a live head and start the provider on it
   logic eng_take_drop;   // drop a killed head without running it
   always_comb begin
-    eng_take_run  = (eng_state_q == E_IDLE) && q0_v && bbuf_free && !q0_cu.killed;
-    eng_take_drop = (eng_state_q == E_IDLE) && q0_v && bbuf_free &&  q0_cu.killed;
+    eng_take_run  = !eng_q.valid && q0_v && bbuf_free && !q0_cu.killed;
+    eng_take_drop = !eng_q.valid && q0_v && bbuf_free &&  q0_cu.killed;
   end
 
-  // Final result of the current engine job (combinational).
-  //   DELAY     : rs1
-  //   CDFG_DEMO : n_addA ^ n_addB  (valid once stage 3 finishes)
-  logic [XLEN-1:0] eng_result;
-  always_comb begin
-    if (eng_q.opcode == cvxif_instr_pkg::DELAY) begin
-      eng_result = eng_q.op_a;
-    end else begin  // CDFG_DEMO
-      eng_result = adda_q ^ addb_q;
-    end
-  end
+  // --------------------------------------------------------------------------
+  // Provider (AUTOISA_DIRECT_CI_PROVIDER_CONTRACT.md)
+  //
+  //   start : the cycle a live head is dispatched. Operands, parameters and the
+  //           opcode are valid in this cycle only (the job is still at the
+  //           queue head).
+  //   abort : the running job is killed. eng_kill includes eng_q.valid, so
+  //           abort can never coincide with start (contract rule C2).
+  //   ack   : the provider reports done, the job is not being killed this cycle
+  //           (kill wins over done) and the result buffer is free; the result is
+  //           deposited in the buffer on this edge. Until then the provider
+  //           holds done and the result.
+  // --------------------------------------------------------------------------
+  logic            prov_start, prov_abort, prov_ack;
+  logic            prov_idle, prov_done;
+  logic [XLEN-1:0] prov_result;
+  logic [0:0]      prov_status;
 
-  // Whether the engine is finishing a stage this cycle.
-  logic eng_run1_done, eng_run2_done, eng_run3_done;
-  assign eng_run1_done = (eng_state_q == E_RUN1) && (cnt_q <= 6'd1);
-  assign eng_run2_done = (eng_state_q == E_RUN2) && (cnt_q <= 6'd1);
-  assign eng_run3_done = (eng_state_q == E_RUN3) && (cnt_q <= 6'd1);
+  assign prov_start = eng_take_run;
+  assign prov_abort = eng_kill;
+  assign prov_ack   = eng_q.valid && prov_done && !eng_kill && bbuf_free;
 
-  // "kill wins over done": a kill arriving this cycle (or already registered)
-  // suppresses the result.
-  logic eng_killed_now;
-  assign eng_killed_now = eng_q.killed || kill_for(eng_q);
-
-  // Deposit the computed result directly into the buffer if it is free when the
-  // *final* stage finishes; otherwise hold in E_HOLD. Only the final stage
-  // deposits: DELAY finishes at E_RUN1, CDFG_DEMO at E_RUN3.
-  logic deposit_now;
-  assign deposit_now = ((eng_run1_done && (eng_q.opcode == cvxif_instr_pkg::DELAY)) ||
-                        eng_run3_done) && !eng_killed_now && bbuf_free;
+  cdfg_prov_legacy #(
+      .XLEN    (XLEN),
+      .PARAM_W (3),
+      .STATUS_W(1)
+  ) i_provider (
+      .clk_i     (clk_i),
+      .rst_ni    (rst_ni),
+      .start_i   (prov_start),
+      .abort_i   (prov_abort),
+      .ack_i     (prov_ack),
+      .opcode_i  (q0_q.opcode),
+      .operands_i({q0_q.op_c, q0_q.op_b, q0_q.op_a}),
+      .params_i  (q0_q.lat_sel),
+      .idle_o    (prov_idle),
+      .done_o    (prov_done),
+      .result_o  (prov_result),
+      .status_o  (prov_status)
+  );
 
   // --------------------------------------------------------------------------
   // Combinational next-state
   // --------------------------------------------------------------------------
   always_comb begin
     // ---- defaults: hold ----
-    q0_d        = q0_cu;
-    q1_d        = q1_cu;
-    eng_state_d = eng_state_q;
-    eng_d       = eng_q;
-    cnt_d       = cnt_q;
-    mul_d       = mul_q;
-    addb_d      = addb_q;
-    adda_d      = adda_q;
-    res_d       = res_q;
-    rbuf_d      = rbuf_q;
+    q0_d   = q0_cu;
+    q1_d   = q1_cu;
+    eng_d  = eng_q;
+    rbuf_d = rbuf_q;
 
     // ---- commit/kill flag updates on engine slot and buffered result ----
-    if (kill_for(eng_q))   eng_d.killed      = 1'b1;
-    if (commit_for(eng_q)) eng_d.commit_seen = 1'b1;
-    if (rbuf_kill)         rbuf_d.killed      = 1'b1;
-    if (rbuf_commit)       rbuf_d.commit_seen = 1'b1;
+    if (eng_commit)  eng_d.commit_seen  = 1'b1;
+    if (rbuf_kill)   rbuf_d.killed      = 1'b1;
+    if (rbuf_commit) rbuf_d.commit_seen = 1'b1;
 
     // ---- queue pop (head consumed: run or dropped-as-killed) ----
     if (eng_take_run || eng_take_drop) begin
@@ -283,94 +282,28 @@ module cdfg_engine
       q1_d.valid = 1'b0;
     end
 
-    // ---- engine FSM ----
-    case (eng_state_q)
-      E_IDLE: begin
-        if (eng_take_run) begin
-          eng_d       = q0_cu;                 // load head (flags already folded)
-          eng_d.valid = 1'b1;
-          cnt_d       = lat_cycles(q0_cu.lat_sel);
-          eng_state_d = E_RUN1;
-        end
-      end
-      E_RUN1: begin
-        if (eng_killed_now) begin
-          // RUNNING kill -> abort, discard compute.
-          eng_state_d = E_IDLE;
-          eng_d.valid = 1'b0;
-        end else if (eng_run1_done) begin
-          if (eng_q.opcode == cvxif_instr_pkg::DELAY) begin
-            res_d = eng_q.op_a;                // rd = rs1
-            eng_state_d = bbuf_free ? E_IDLE : E_HOLD;
-            if (bbuf_free) eng_d.valid = 1'b0;
-          end else begin  // CDFG_DEMO stage 1 (parallel): n_mul || n_addB
-            mul_d  = eng_q.op_a * eng_q.op_b;  // n_mul  = rs1 * rs2
-            addb_d = eng_q.op_a + eng_q.op_c;  // n_addB = rs1 + rs3
-            cnt_d  = lat_cycles(eng_q.lat_sel);
-            eng_state_d = E_RUN2;
-          end
-        end else begin
-          cnt_d = cnt_q - 6'd1;
-        end
-      end
-      E_RUN2: begin
-        if (eng_killed_now) begin
-          eng_state_d = E_IDLE;
-          eng_d.valid = 1'b0;
-        end else if (eng_run2_done) begin
-          adda_d = mul_q + eng_q.op_c;          // n_addA = n_mul + rs3
-          cnt_d  = lat_cycles(eng_q.lat_sel);
-          eng_state_d = E_RUN3;
-        end else begin
-          cnt_d = cnt_q - 6'd1;
-        end
-      end
-      E_RUN3: begin
-        if (eng_killed_now) begin
-          eng_state_d = E_IDLE;
-          eng_d.valid = 1'b0;
-        end else if (eng_run3_done) begin
-          res_d = adda_q ^ addb_q;             // rd = n_addA ^ n_addB
-          eng_state_d = bbuf_free ? E_IDLE : E_HOLD;
-          if (bbuf_free) eng_d.valid = 1'b0;
-        end else begin
-          cnt_d = cnt_q - 6'd1;
-        end
-      end
-      E_HOLD: begin
-        // Result is held in res_q, waiting for the buffer to free.
-        if (eng_killed_now) begin
-          eng_state_d = E_IDLE;
-          eng_d.valid = 1'b0;
-        end else if (bbuf_free) begin
-          eng_state_d = E_IDLE;
-          eng_d.valid = 1'b0;
-        end
-      end
-      default: begin
-        eng_state_d = E_IDLE;
-        eng_d.valid = 1'b0;
-      end
-    endcase
+    // ---- engine slot ----
+    if (eng_take_run) begin
+      // Dispatch: the provider starts this cycle (flags already folded).
+      eng_d.valid       = 1'b1;
+      eng_d.commit_seen = q0_cu.commit_seen;
+      eng_d.hartid      = q0_cu.hartid;
+      eng_d.id          = q0_cu.id;
+      eng_d.rd          = q0_cu.rd;
+    end else if (prov_abort || prov_ack) begin
+      // RUNNING kill -> provider aborted, compute discarded; or result taken.
+      eng_d.valid = 1'b0;
+    end
 
     // ---- deposit the computed result into the buffer ----
-    if (deposit_now) begin
+    if (prov_ack) begin
       rbuf_d.valid       = 1'b1;
       rbuf_d.killed      = 1'b0;
       rbuf_d.commit_seen = eng_d.commit_seen;   // carries this-cycle commit too
       rbuf_d.hartid      = eng_q.hartid;
       rbuf_d.id          = eng_q.id;
       rbuf_d.rd          = eng_q.rd;
-      rbuf_d.data        = eng_result;
-    end else if (eng_state_q == E_HOLD && bbuf_free && !eng_killed_now) begin
-      // Held result finally deposits.
-      rbuf_d.valid       = 1'b1;
-      rbuf_d.killed      = 1'b0;
-      rbuf_d.commit_seen = eng_d.commit_seen;
-      rbuf_d.hartid      = eng_q.hartid;
-      rbuf_d.id          = eng_q.id;
-      rbuf_d.rd          = eng_q.rd;
-      rbuf_d.data        = res_q;
+      rbuf_d.data        = prov_result;
     end
 
     // ---- drain the buffer ----
@@ -427,49 +360,43 @@ module cdfg_engine
   // --------------------------------------------------------------------------
   always_ff @(posedge clk_i or negedge rst_ni) begin
     if (~rst_ni) begin
-      q0_q        <= '{default: '0, opcode: cvxif_instr_pkg::ILLEGAL};
-      q1_q        <= '{default: '0, opcode: cvxif_instr_pkg::ILLEGAL};
-      eng_state_q <= E_IDLE;
-      eng_q       <= '{default: '0, opcode: cvxif_instr_pkg::ILLEGAL};
-      cnt_q       <= '0;
-      mul_q       <= '0;
-      addb_q      <= '0;
-      adda_q      <= '0;
-      res_q       <= '0;
-      rbuf_q      <= '{default: '0};
+      q0_q   <= '{default: '0, opcode: cvxif_instr_pkg::ILLEGAL};
+      q1_q   <= '{default: '0, opcode: cvxif_instr_pkg::ILLEGAL};
+      eng_q  <= '{default: '0};
+      rbuf_q <= '{default: '0};
     end else begin
-      q0_q        <= q0_d;
-      q1_q        <= q1_d;
-      eng_state_q <= eng_state_d;
-      eng_q       <= eng_d;
-      cnt_q       <= cnt_d;
-      mul_q       <= mul_d;
-      addb_q      <= addb_d;
-      adda_q      <= adda_d;
-      res_q       <= res_d;
-      rbuf_q      <= rbuf_d;
+      q0_q   <= q0_d;
+      q1_q   <= q1_d;
+      eng_q  <= eng_d;
+      rbuf_q <= rbuf_d;
     end
   end
 
 `ifdef CDFG_EVENT_TRACE
   // Free-running cycle counter, per-job dispatch stamp, and the event trace.
-  // engine_lat at DONE is the pure engine compute latency (isolated from
-  // fetch/issue/scoreboard overhead), which is what verifies the configured
-  // (1<<lat_sel) cycle counts.
+  // engine_lat at DONE is the pure compute latency (isolated from
+  // fetch/issue/scoreboard overhead): the cycles from dispatch to the first
+  // cycle the provider reports done.
+  logic trace_done;
+  assign trace_done = eng_q.valid && prov_done && !eng_kill && !done_traced_q;
+
   always_ff @(posedge clk_i or negedge rst_ni) begin
     if (~rst_ni) begin
-      cyc_q         <= '0;
+      cyc_q          <= '0;
       eng_disp_cyc_q <= '0;
+      done_traced_q  <= 1'b0;
     end else begin
       cyc_q <= cyc_q + 1'b1;
       if (eng_take_run) eng_disp_cyc_q <= cyc_q;   // stamp dispatch of the job
+      // done is a level: print DONE once per job, in its first done cycle.
+      if (prov_start || prov_abort || prov_ack) done_traced_q <= 1'b0;
+      else if (trace_done)                      done_traced_q <= 1'b1;
       if (issue_valid_i)
         $display("[cdfg] ACCEPT  cyc=%0d id=%0d rd=%0d op=%s lat=%0d",
                  cyc_q, id_i, rd_i, opcode_i.name(), latency_sel_i);
       if (eng_take_run)
         $display("[cdfg] DISPAT  cyc=%0d id=%0d", cyc_q, q0_cu.id);
-      if (((eng_run1_done && (eng_q.opcode == cvxif_instr_pkg::DELAY)) || eng_run3_done)
-          && !eng_killed_now)
+      if (trace_done)
         $display("[cdfg] DONE    cyc=%0d id=%0d engine_lat=%0d",
                  cyc_q, eng_q.id, cyc_q - eng_disp_cyc_q);
       if (result_valid_o && result_ready_i)

@@ -4,10 +4,10 @@
 > Checker: `verif/tb/cvxif_cdfg/cdfg_provider_checker.sv`.
 > Reference provider (template): `verif/tb/cvxif_cdfg/cdfg_prov_ref.sv`.
 > Self-test: `bash verif/regress/autoisa_direct_ci_provider_contract.sh`; it also runs as stage
-> `[3/3]` of `verif/regress/run_autoisa_direct_ci_all.sh`.
-> Status (2026-11-12): contract, checker, reference provider and self-test are done and passing.
-> **No provider is connected to the engine yet** — `cdfg_engine.sv` is unchanged from Phase 1;
-> the engine-side wiring in §5 is the specification for plan step 3.
+> `[3/5]` of `verif/regress/run_autoisa_direct_ci_all.sh`.
+> Status (2026-11-13): the engine drives a provider through this contract (plan step 3, §5).
+> The provider is the transitional `core/cvxif_example/cdfg_prov_legacy.sv`, which holds both
+> Phase-1 datapaths; one provider per CDFG and a dispatcher follow in plan steps 4-6.
 
 A **provider** is the RTL that computes one CDFG. The shared engine owns everything
 else (queue, dispatch, commit/kill, result buffer, tracing, job identity). This
@@ -83,39 +83,38 @@ Additional provider obligations (not mechanically checkable at the port level):
 - **Variable latency is allowed**, including data-dependent. Latency is a provider
   property; the engine assumes nothing.
 
-## 5. How the engine will drive it (implemented in step 3, documented here)
+## 5. How the engine drives it (`core/cvxif_example/cdfg_engine.sv`)
 
-| Contract signal | Engine-side source (current `cdfg_engine.sv` name) |
+| Contract signal | Engine-side source |
 |---|---|
-| `start_i` | The cycle a live queue head is popped into the engine: `eng_take_run`. |
-| `abort_i` | `eng_q.valid && eng_killed_now`: a job occupying the slot is killed. Kill still wins over done in the same cycle. **The `eng_q.valid &&` term is required** (see below). |
-| `ack_i`  | `done_o && bbuf_free && !eng_killed_now` — the cycle the result is deposited into the result buffer (today's `deposit_now`). |
+| `start_i` | `prov_start = eng_take_run`: the cycle a live queue head is dispatched (engine slot and result buffer free, head not killed). |
+| `operands_i`, `params_i` | Taken from the queue head (`q0_q`) in that same cycle; the engine does not keep them afterwards. |
+| `abort_i` | `prov_abort = eng_kill`: a kill on the commit interface matches the job in the engine slot. `eng_kill` contains `eng_q.valid`. |
+| `ack_i` | `prov_ack = eng_q.valid && prov_done && !eng_kill && bbuf_free`: the result is written into the result buffer on this edge. Kill wins over done in the same cycle. |
 
-Consequences to carry into the refactor:
+What the refactor changed and what it preserved:
 
-- **Stale `killed` flag (hazard, verified in the current code).** When a running job
-  is killed, the abort branch clears `eng_d.valid` but not `eng_d.killed` (it was set
-  by `if (kill_for(eng_q)) eng_d.killed = 1`, and `eng_q <= eng_d` keeps it) until
-  `eng_take_run` reloads the slot. So in `E_IDLE`, `eng_killed_now` stays high.
-  Phase 1 never notices because nothing reads it there. With `abort_i` mapped to
-  bare `eng_killed_now`, the next `eng_take_run` would drive `start_i` and `abort_i`
-  together (violating C2), and a provider that gives abort priority would silently drop
-  the start and the engine would wait forever for a `done_o`. Gate abort with
-  `eng_q.valid`, or clear `killed` when the slot is released.
-
-- The Phase-1 `E_HOLD` state and `res_q` register are replaced by the provider's
-  level-held `done_o`/`result_o`.
-- The `DONE` trace line must print only on the **first** cycle `done_o` is seen
-  (today it prints once because the FSM leaves RUN immediately), not every held cycle.
-- Per analysis of the current engine, `bbuf_free` is always true when a job
-  finishes (the engine only dispatches when the buffer is free and nothing else
-  fills it), so `E_HOLD` is unreachable today and the engine will never delay
-  `ack_i` in normal operation. **The late-`ack_i` path is therefore not exercised
-  by the Phase-1 engine tests.** It is covered at the provider level by the
-  self-test below, and step 11/12 must keep a test that holds `ack_i` off through
-  the engine. Do not relax dispatch to make it reachable; that would change timing.
-- For step 7: the `ACCEPT` trace prints `opcode_i.name()`. With the single `CDFG`
-  opcode class it must print the per-`cdfg_id` name, or the CSVs lose parity.
+- The engine slot (`eng_q`) now holds only the identity of the running job (`valid`,
+  `commit_seen`, `hartid`, `id`, `rd`). The Phase-1 states `E_RUN1..3`, `E_HOLD`, the
+  counter, the datapath registers and `res_q` are gone; "provider holds `done_o` and
+  `result_o`" replaces `E_HOLD`.
+- **Stale-kill hazard, closed by construction.** In Phase 1 the slot kept a `killed` flag
+  that stayed set after a running job was killed. Driving `abort_i` from it would have
+  asserted `abort_i` together with the next `start_i` (rule C2) and hung the engine. The slot
+  no longer has a `killed` flag: a kill of the running job aborts it in the same cycle, so
+  there is nothing to remember. The regression still proves the checker would catch the
+  mistake (mutation `abort_stale` → `CONTRACT VIOLATION C2`).
+- `DONE` in the event trace is printed once per job, in the first cycle `done_o` is seen
+  (`done_traced_q`, trace builds only), not on every held cycle.
+- Timing is unchanged: outputs and event traces are identical to the frozen Phase-1 engine
+  in every cycle (`verif/regress/autoisa_direct_ci_equiv.sh`).
+- **The engine never delays `ack_i`.** It dispatches only when the result buffer is free
+  and nothing else can fill the buffer while the job runs, so `bbuf_free` is always true
+  at the first done cycle. A late `ack_i` therefore cannot be produced through the engine,
+  with any stimulus; providers are tested against it in the contract testbench (§6). Do not
+  relax dispatch to make it reachable: that would change timing.
+- Still to do in step 7: the `ACCEPT` trace prints `opcode_i.name()`. With the single
+  `CDFG` opcode class it must print `cdfg_cfg_pkg::cdfg_name(id)`, or the CSVs lose parity.
 
 ## 6. Verifying a provider
 
@@ -123,13 +122,17 @@ Consequences to carry into the refactor:
    not add it to `core/Flist.*`). It is procedural + `$fatal` on purpose:
    Verilator evaluates concurrent assertions only with `--assert`, which neither the
    cdfg unit-test script nor the core Makefile passes.
-   The checker is already listed in `verif/tb/cvxif_cdfg/Flist.cdfg` so the engine unit
-   testbench can use it, but `cdfg_tb.sv` does not instantiate it yet: do that on the
-   engine-provider boundary as the first act of plan step 3, so a mis-wired `abort_i`
-   (the stale-`killed` hazard in §5) fails as a C2 violation instead of a hang.
-2. Drive it with a protocol-legal engine model. `cdfg_provider_contract_tb.sv` is a
-   template: random start / late ack / abort in every state, scrambled operands,
-   a scoreboard for result and exact latency, and a coverage floor.
+   The engine unit testbench (`cdfg_tb.sv`) and the equivalence testbench
+   (`cdfg_engine_equiv_tb.sv`) both instantiate it on the engine-provider boundary through
+   hierarchical references (`dut.prov_start`, ...), so an engine that breaks the contract
+   fails as a `CONTRACT VIOLATION` instead of a hang or a silent difference.
+2. Drive it with a protocol-legal engine model. `cdfg_provider_contract_tb.sv` does this
+   for every provider in one build (`+DUT=ref`, `+DUT=legacy`): random start / late ack /
+   abort in every state, scrambled operands, a scoreboard for result and exact latency,
+   and a coverage floor. Adding a provider means an instance, an entry in the output mux
+   and its reference model (`model_latency()` / `model_result()` / `model_status()`).
+   This is the only place a provider meets a late `ack_i` or an abort while `done_o` is
+   held: the engine always acks in the first done cycle (§5).
 3. Run `bash verif/regress/autoisa_direct_ci_provider_contract.sh`. Besides the
    legal run it applies eight mutations to what the checker sees and requires
    each to be caught by the intended rule:

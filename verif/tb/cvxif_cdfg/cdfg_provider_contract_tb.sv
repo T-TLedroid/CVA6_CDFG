@@ -1,10 +1,20 @@
 // AutoISA Direct-CI Phase 2 -- provider contract self-test.
 //
-// Drives cdfg_prov_ref with a randomized, protocol-legal engine model
-// (late acks, abort while running / while done is held / while idle) and:
+// Drives one provider with a randomized, protocol-legal engine model (late
+// acks, abort while running / while done is held / while idle) and:
 //   * a scoreboard checks result, status and exact latency of every job that
 //     completes, and that aborted jobs leave nothing behind;
 //   * cdfg_provider_checker watches the same ports.
+//
+// +DUT selects the provider (one build serves all):
+//   ref     verif/tb/cvxif_cdfg/cdfg_prov_ref.sv      (default; template provider)
+//   legacy  core/cvxif_example/cdfg_prov_legacy.sv    (Phase-1 delay + demo)
+// The late-ack and abort-while-done cases matter for the real providers: the
+// engine always acks in the first done cycle, so they are reachable only here.
+// A new provider needs an instance, an entry in the output mux and its
+// reference model in model_latency() / model_result() / model_status().
+//
+// +NCYC=<cycles> (default 20000).
 //
 // Mutation mode (+VIOL=n, n=1..8) corrupts only the signals the *checker* sees,
 // to prove each rule is actually enforced. In that mode the run must die with
@@ -24,29 +34,77 @@
 module cdfg_provider_contract_tb;
 
   localparam int unsigned XLEN   = 32;
-  localparam int unsigned NCYC   = 20000;
+  int unsigned NCYC = 20000;
 
   logic clk = 1'b0;
   logic rst_n = 1'b0;
   always #5 clk = ~clk;
 
   int unsigned VIOL = 0;
-  initial void'($value$plusargs("VIOL=%d", VIOL));
+  string       DUT  = "ref";      // +DUT=ref | legacy : provider under test
+  logic        sel_legacy;
+  initial begin
+    void'($value$plusargs("VIOL=%d", VIOL));
+    void'($value$plusargs("NCYC=%d", NCYC));
+    void'($value$plusargs("DUT=%s", DUT));
+    if (DUT != "ref" && DUT != "legacy") $fatal(1, "unknown +DUT=%s", DUT);
+    sel_legacy = (DUT == "legacy");
+  end
 
   // ---- engine-side drive (changes on negedge, sampled on posedge) ----------
   logic                 start, abort, ack;
   logic [2:0][XLEN-1:0] operands;
   logic [2:0]           params;
+  cvxif_instr_pkg::opcode_t opcode;   // cdfg_prov_legacy only
   // ---- provider outputs ----------------------------------------------------
   logic                 idle, done, status;
   logic [XLEN-1:0]      result;
 
-  cdfg_prov_ref #(.XLEN(XLEN)) dut (
+  // Both providers are built; +DUT selects which one is driven and observed.
+  logic                 r_idle, r_done, r_status, l_idle, l_done, l_status;
+  logic [XLEN-1:0]      r_result, l_result;
+
+  cdfg_prov_ref #(.XLEN(XLEN)) dut_ref (
     .clk_i(clk), .rst_ni(rst_n),
-    .start_i(start), .abort_i(abort), .ack_i(ack),
+    .start_i(start && !sel_legacy), .abort_i(abort && !sel_legacy), .ack_i(ack && !sel_legacy),
     .operands_i(operands), .params_i(params),
-    .idle_o(idle), .done_o(done), .result_o(result), .status_o(status)
+    .idle_o(r_idle), .done_o(r_done), .result_o(r_result), .status_o(r_status)
   );
+
+  cdfg_prov_legacy #(.XLEN(XLEN)) dut_legacy (
+    .clk_i(clk), .rst_ni(rst_n),
+    .start_i(start && sel_legacy), .abort_i(abort && sel_legacy), .ack_i(ack && sel_legacy),
+    .opcode_i(opcode), .operands_i(operands), .params_i(params),
+    .idle_o(l_idle), .done_o(l_done), .result_o(l_result), .status_o(l_status)
+  );
+
+  assign idle   = sel_legacy ? l_idle   : r_idle;
+  assign done   = sel_legacy ? l_done   : r_done;
+  assign result = sel_legacy ? l_result : r_result;
+  assign status = sel_legacy ? l_status : r_status;
+
+  // ---- reference models: expected latency, result and status of a job ------
+  // cdfg_prov_ref     : see the header of cdfg_prov_ref.sv.
+  // cdfg_prov_legacy  : Phase-1 semantics (AUTOISA_DIRECT_CI_DESIGN.md). One stage
+  //   lasts (1 << lat_sel) cycles, held in a 6-bit counter, so lat_sel 6 and 7
+  //   wrap to 0 and take one cycle. DELAY is one stage and returns rs1;
+  //   CDFG_DEMO is three stages and returns ((rs1*rs2)+rs3) ^ (rs1+rs3).
+  function automatic int unsigned model_latency();
+    logic [5:0]  per;
+    int unsigned stage;
+    if (!sel_legacy) return int'(operands[0][3:0]) + 1;
+    per   = 6'd1 << params[2:0];
+    stage = (per == 6'd0) ? 1 : int'(per);
+    return (opcode == cvxif_instr_pkg::DELAY) ? stage : 3 * stage;
+  endfunction
+  function automatic logic [XLEN-1:0] model_result();
+    if (!sel_legacy) return params[0] ? (operands[0] + operands[1]) : (operands[0] ^ operands[1]);
+    if (opcode == cvxif_instr_pkg::DELAY) return operands[0];
+    return ((operands[0] * operands[1]) + operands[2]) ^ (operands[0] + operands[2]);
+  endfunction
+  function automatic logic model_status();
+    return sel_legacy ? 1'b0 : ^model_result();
+  endfunction
 
   // ---- mutation layer: what the checker is shown --------------------------
   int unsigned     cyc_q;
@@ -89,7 +147,7 @@ module cdfg_provider_contract_tb;
     endcase
   end
 
-  cdfg_provider_checker #(.XLEN(XLEN), .STATUS_W(1), .NAME("cdfg_prov_ref")) chk (
+  cdfg_provider_checker #(.XLEN(XLEN), .STATUS_W(1), .NAME("provider under test")) chk (
     .clk_i(clk), .rst_ni(rst_n),
     .start_i(chk_start), .abort_i(chk_abort), .ack_i(chk_ack),
     .idle_i(chk_idle), .done_i(chk_done),
@@ -117,6 +175,7 @@ module cdfg_provider_contract_tb;
     operands[1] = $urandom;
     operands[2] = $urandom;
     params      = $urandom;
+    opcode      = $urandom_range(0, 1) ? cvxif_instr_pkg::DELAY : cvxif_instr_pkg::CDFG_DEMO;
   end
 
   // ---- scoreboard -----------------------------------------------------------
@@ -144,9 +203,9 @@ module cdfg_provider_contract_tb;
 
       if (start) begin
         job_act   = 1; seen_done = 0; start_cyc = sb_cyc;
-        exp_lat   = int'(operands[0][3:0]) + 1;
-        exp_res   = params[0] ? (operands[0] + operands[1]) : (operands[0] ^ operands[1]);
-        exp_st    = ^exp_res;
+        exp_lat   = model_latency();
+        exp_res   = model_result();
+        exp_st    = model_status();
         n_start++;
       end else if (job_act) begin
         if (done) begin
@@ -155,7 +214,7 @@ module cdfg_provider_contract_tb;
             if (sb_cyc - start_cyc != exp_lat)
               sb_fail($sformatf("latency %0d, expected %0d", sb_cyc - start_cyc, exp_lat));
             if (exp_lat == 1)  n_lat1++;
-            if (exp_lat == 16) n_lat16++;
+            if (exp_lat >= 16) n_lat16++;
           end
           if (result !== exp_res || status !== exp_st)
             sb_fail($sformatf("result/status %h/%b, expected %h/%b",
@@ -187,6 +246,7 @@ module cdfg_provider_contract_tb;
   // ---- run control ----------------------------------------------------------
   initial begin
     start = 0; abort = 0; ack = 0; operands = '0; params = '0;
+    opcode = cvxif_instr_pkg::DELAY;
     repeat (4) @(posedge clk);
     rst_n = 1'b1;
     repeat (NCYC) @(posedge clk);
@@ -202,10 +262,10 @@ module cdfg_provider_contract_tb;
              n_start, n_ack, n_abort_run, n_abort_held, n_abort_idle,
              n_late_ack, n_lat1, n_lat16, n_hold_max);
 
-    $display("[provider_contract] start=%0d ack=%0d abort(run/held/idle)=%0d/%0d/%0d late_ack=%0d lat1=%0d lat16=%0d hold_max=%0d",
-             n_start, n_ack, n_abort_run, n_abort_held, n_abort_idle,
+    $display("[provider_contract] cdfg_prov_%s: start=%0d ack=%0d abort(run/held/idle)=%0d/%0d/%0d late_ack=%0d lat1=%0d lat16+=%0d hold_max=%0d",
+             DUT, n_start, n_ack, n_abort_run, n_abort_held, n_abort_idle,
              n_late_ack, n_lat1, n_lat16, n_hold_max);
-    $display("[provider_contract] PASS (%0d cycles, rules C1-C6 clean)", NCYC);
+    $display("[provider_contract] PASS (cdfg_prov_%s, %0d cycles, rules C1-C6 clean)", DUT, NCYC);
     $finish;
   end
 

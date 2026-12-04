@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+#
+# autoisa_direct_ci_equiv.sh -- lockstep equivalence of the refactored CDFG
+# engine (core/cvxif_example/cdfg_engine.sv + its provider) against the frozen
+# Phase-1 engine (verif/tb/cvxif_cdfg/cdfg_engine_phase1_ref.sv).
+#
+# For each seed, 300000 cycles of random issue / commit / kill / backpressure
+# stimulus (cdfg_engine_equiv_tb.sv):
+#   * every output of the two engines is identical in every cycle;
+#   * their event traces (ACCEPT / DISPAT / DONE / RESULT, with cycle numbers and
+#     engine_lat) are identical;
+#   * the provider contract holds on the new engine <-> provider boundary;
+#   * coverage floors prove kills, commits and backpressure hit every job state.
+#
+# With --mutations (about 25 extra seconds; the regression command passes it) it
+# also proves the check has teeth: seven deliberately broken engines / providers
+# must each be rejected in the expected way.
+#
+# Exit status 0 only if everything behaves as described.
+set -uo pipefail
+
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$REPO"
+
+MUTATIONS=0
+[ "${1:-}" = "--mutations" ] && MUTATIONS=1
+SEEDS="${CDFG_EQUIV_SEEDS:-1 2 3}"
+ulimit -c 0   # a rejected mutation ends in $fatal (abort); no core files wanted
+
+VL="${VERILATOR:-$REPO/tools/verilator-v5.008/bin/verilator}"
+[ -x "$VL" ] || VL="$(command -v verilator || true)"
+[ -n "$VL" ] || { echo "Error: verilator not found"; exit 1; }
+PY="${PYTHON:-python3}"
+
+OBJDIR="${CDFG_EQUIV_OBJDIR:-$REPO/tools/cdfg_equiv_obj}"
+TBDIR="$REPO/verif/tb/cvxif_cdfg"
+ENGINE="$REPO/core/cvxif_example/cdfg_engine.sv"
+PROVIDER="$REPO/core/cvxif_example/cdfg_prov_legacy.sv"
+
+# build <engine.sv> <provider.sv> <objdir>
+build() {
+  rm -rf "$3"
+  "$VL" --binary --timing -j 4 -Mdir "$3" --top-module cdfg_engine_equiv_tb \
+      "$REPO/core/cvxif_example/include/cvxif_instr_pkg.sv" "$2" "$1" \
+      "$TBDIR/cdfg_engine_phase1_ref.sv" "$TBDIR/cdfg_provider_checker.sv" \
+      "$TBDIR/cdfg_engine_equiv_tb.sv" +define+CDFG_EVENT_TRACE \
+      -Wno-UNUSED -Wno-WIDTH -Wno-DECLFILENAME -Wno-TIMESCALEMOD -Wno-UNOPTFLAT -Wno-LATCH \
+      -Wno-fatal -CFLAGS -O1 > "$3.build.log" 2>&1 < /dev/null
+}
+
+# run_seed <objdir> <seed> : sets VERDICT to PASS, or to the reason of failure
+run_seed() {
+  local log="$1/seed$2.log"
+  # The group redirect keeps bash's "Aborted" notice of a $fatal run out of the output.
+  local st=0
+  { "$1/Vcdfg_engine_equiv_tb" +SEED="$2" > "$log" 2>&1 < /dev/null; st=$?; } 2> /dev/null
+  if grep -q "CONTRACT VIOLATION" "$log"; then
+    VERDICT="$(grep -o "CONTRACT VIOLATION C[0-9]" "$log" | head -1)"
+  elif grep -q "EQUIV MISMATCH" "$log"; then
+    VERDICT="EQUIV MISMATCH"
+  elif [ $st -ne 0 ] || ! grep -q "cdfg_equiv\] PASS" "$log"; then
+    VERDICT="FAILED: $(grep -E "cdfg_equiv\]|%Error" "$log" | head -2 | tr '\n' ' ')"
+  elif ! cmp -s <(grep '^\[cdfg\] ' "$log" | cut -c8-) <(grep '^\[cdfg-ref\] ' "$log" | cut -c12-) \
+       || [ "$(grep -c '^\[cdfg\] ' "$log")" -lt 1000 ]; then
+    VERDICT="TRACE MISMATCH"
+  else
+    VERDICT="PASS"
+    TRACE_LINES="$(grep -c '^\[cdfg\] ' "$log")"
+  fi
+  [ "$VERDICT" = "PASS" ] || return 1
+  rm -f "$log"   # the passing trace is large and reproducible
+}
+
+echo "=== AutoISA Direct-CI engine equivalence (refactored vs frozen Phase-1) ==="
+rc=0
+if ! build "$ENGINE" "$PROVIDER" "$OBJDIR"; then
+  echo "FAILED: build (see $OBJDIR.build.log)"; tail -15 "$OBJDIR.build.log"; exit 1
+fi
+for s in $SEEDS; do
+  if run_seed "$OBJDIR" "$s"; then
+    printf "  seed %-3s PASS: 300000 cycles, outputs identical, event traces identical (%s lines)\n" \
+           "$s" "$TRACE_LINES"
+  else
+    printf "  seed %-3s %s  (log: %s)\n" "$s" "$VERDICT" "$OBJDIR/seed$s.log"; rc=1
+  fi
+done
+
+if [ $MUTATIONS -eq 1 ]; then
+  echo "--- mutations (each must be rejected as stated) ---"
+  MUTDIR="$OBJDIR.mut"
+  rm -rf "$MUTDIR"; mkdir -p "$MUTDIR"
+  # name | file | expected verdict | old text | new text
+  while IFS='|' read -r name file want old new; do
+    [ -n "$name" ] || continue
+    cp "$ENGINE" "$MUTDIR/cdfg_engine.sv"; cp "$PROVIDER" "$MUTDIR/cdfg_prov_legacy.sv"
+    if ! "$PY" - "$MUTDIR/$file" "$old" "$new" <<'EOF'
+import sys
+path, old, new = sys.argv[1:4]
+text = open(path).read()
+if text.count(old) != 1:
+    sys.exit(f"mutation text occurs {text.count(old)} times in {path}: {old!r}")
+open(path, "w").write(text.replace(old, new))
+EOF
+    then printf "  mutation %-14s could not be applied  FAILED\n" "$name"; rc=1; continue; fi
+    if ! build "$MUTDIR/cdfg_engine.sv" "$MUTDIR/cdfg_prov_legacy.sv" "$MUTDIR/obj"; then
+      printf "  mutation %-14s does not build  FAILED\n" "$name"; rc=1; continue
+    fi
+    VERDICT="PASS"
+    for s in $SEEDS; do run_seed "$MUTDIR/obj" "$s" || break; done
+    if [ "$VERDICT" = "$want" ]; then
+      printf "  mutation %-14s rejected: %s  ok\n" "$name" "$want"
+    else
+      printf "  mutation %-14s expected %s, got %s  FAILED\n" "$name" "$want" "$VERDICT"; rc=1
+    fi
+  done <<'MUTATIONS'
+abort_stale|cdfg_engine.sv|CONTRACT VIOLATION C2|assign prov_abort = eng_kill;|assign prov_abort = commit_valid_i && commit_i.commit_kill && (eng_q.hartid == commit_i.hartid) && (eng_q.id == commit_i.id);
+kill_race|cdfg_engine.sv|CONTRACT VIOLATION C2|eng_q.valid && prov_done && !eng_kill && bbuf_free;|eng_q.valid && prov_done && bbuf_free;
+dispatch_busy|cdfg_engine.sv|CONTRACT VIOLATION C1|eng_take_run  = !eng_q.valid && q0_v && bbuf_free && !q0_cu.killed;|eng_take_run  = q0_v && bbuf_free && !q0_cu.killed;
+commit_carry|cdfg_engine.sv|EQUIV MISMATCH|rbuf_d.commit_seen = eng_d.commit_seen;|rbuf_d.commit_seen = eng_q.commit_seen;
+operand_swap|cdfg_engine.sv|EQUIV MISMATCH|{q0_q.op_c, q0_q.op_b, q0_q.op_a}|{q0_q.op_c, q0_q.op_a, q0_q.op_b}
+late_done|cdfg_prov_legacy.sv|EQUIV MISMATCH|assign stage_done = (cnt_q <= 6'd1);|assign stage_done = (cnt_q == 6'd0);
+trace_done|cdfg_engine.sv|TRACE MISMATCH|assign trace_done = eng_q.valid && prov_done && !eng_kill && !done_traced_q;|assign trace_done = eng_q.valid && prov_done && !done_traced_q;
+MUTATIONS
+fi
+
+if [ $rc -eq 0 ]; then echo "=== engine equivalence: PASS ==="; else echo "=== engine equivalence: FAIL ==="; fi
+exit $rc

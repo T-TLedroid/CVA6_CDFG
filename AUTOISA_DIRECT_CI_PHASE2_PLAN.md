@@ -4,31 +4,49 @@
 > [`AutoISA_Direct_CI_CDFG_Configuration_Plan.md`](./AutoISA_Direct_CI_CDFG_Configuration_Plan.md) (direction),
 > [`AUTOISA_DIRECT_CI_DESIGN.md`](./AUTOISA_DIRECT_CI_DESIGN.md) (Phase-1 design).
 
-## 0. Status (2026-11-12)
+## 0. Status (2026-11-13)
 
 | Step | State | Evidence |
 |---|---|---|
 | 0 Baseline | **Done** | Full Phase-1 regression reproduced on this machine: 332 unit checks, 5/5 full-core tests `SUCCESS`, all 7 CSVs byte-identical to the committed ones |
-| 1 Provider contract | **Done** | [`AUTOISA_DIRECT_CI_PROVIDER_CONTRACT.md`](./AUTOISA_DIRECT_CI_PROVIDER_CONTRACT.md); checker + reference provider + self-test pass (legal run and 8/8 mutations); self-test is stage `[3/3]` of the regression command |
-| 2 YAML schema + generator v0 | **Next** | Needs the §7.1 bit budget written into the schema |
-| 3-15 | Not started | |
+| 1 Provider contract | **Done** | [`AUTOISA_DIRECT_CI_PROVIDER_CONTRACT.md`](./AUTOISA_DIRECT_CI_PROVIDER_CONTRACT.md); checker + reference provider + self-test pass (legal run and 8/8 mutations); stage `[3/5]` of the regression command |
+| 2 YAML table + generator v0 | **Done** | `config/cdfg/cdfg_table.yaml` → `util/gen_cdfg_cfg.py` → `core/cvxif_example/include/cdfg_cfg_pkg.sv`. Encoding settled (§7.1). Stage `[4/5]`: generator tests 8/8 (32 invalid tables rejected), 256,455 consistency checks against the real Phase-1 decoder, and 7/7 mutations caught (`--mutations`) |
+| 3 Engine refactor | **Done** | `cdfg_engine.sv` has no datapath; it drives the transitional provider `cdfg_prov_legacy.sv` through the contract. Evidence below |
+| 4 Provider `delay`, 5 Provider `cdfg_demo` | **Next** | Split `cdfg_prov_legacy.sv`; gates are listed below |
+| 6-15 | Not started | |
 
-What exists so far is specification and verification collateral only. **No RTL under `core/`
-has changed**: `cdfg_engine.sv`, the decoder and the coprocessor are exactly as in Phase 1, and
-no provider is connected to the engine.
+**Evidence for step 3** (the refactor is required to change nothing observable):
+- Unit testbench, unmodified: 332 checks pass and its complete output, including all 1,169 event-trace lines, is byte-identical to the Phase-1 engine's.
+- Lockstep equivalence against the frozen Phase-1 engine (`verif/regress/autoisa_direct_ci_equiv.sh`, stage `[5/5]`): 3 seeds x 300,000 cycles of random issue / commit / kill / backpressure, every output identical in every cycle and the event traces identical (about 85,000 lines per seed). Per seed, kills hit the queue head, the second entry, the running job, the done cycle (143-198 kill-vs-done races) and the buffered result; a share of the stimulus is protocol-illegal.
+- Seven deliberately broken engines / providers are each rejected as expected, among them the stale-kill hazard found in step 1 (`CONTRACT VIOLATION C2`), kill-vs-done, a one-cycle-late `done` and a wrong `DONE` trace line.
+- The provider on its own passes the contract testbench, including late `ack` and abort-while-done, which the engine can never produce: 9,959 jobs checked for exact latency and result.
+- Full core: 5/5 tests `SUCCESS`, all 7 CSVs byte-identical.
 
-Side changes made while establishing the baseline:
+**State of the RTL.** Changed: `core/cvxif_example/cdfg_engine.sv` (lifecycle only), new
+`core/cvxif_example/cdfg_prov_legacy.sv` (both Phase-1 datapaths, selected by opcode), both
+file lists. Unchanged: decoder, coprocessor, instruction package, all core files. The
+generated `cdfg_cfg_pkg.sv` exists but nothing imports it yet and it is not in
+`core/Flist.cva6`.
+
+**Deviation from the step-3 row.** `cdfg_id` and `job_seq` were *not* added to the job record.
+Nothing produces a `cdfg_id` before the decoder is generalized (step 7) and nothing prints
+`job_seq` before the trace is extended (step 10); adding them now would have been dead state in
+a step whose point is to change nothing. Until step 7 the queue entry carries the Phase-1
+`opcode` and `lat_sel`, which the engine passes to the provider untouched.
+
+Side changes so far:
 - Local tool environment (venv, Verilator 5.008, Spike, local Boost): [`AUTOISA_DIRECT_CI_SETUP.md`](./AUTOISA_DIRECT_CI_SETUP.md).
 - `verif/tb/cvxif_cdfg/obj_dir/` (committed Verilator output with another machine's paths) removed from git and git-ignored; `run.sh` builds in `tools/cdfg_tb_obj`.
-- `verif/regress/run_autoisa_direct_ci_all.sh` gained the contract self-test as a third stage.
+- `verif/regress/run_autoisa_direct_ci_all.sh` now has five stages: engine unit testbench, full-core tests + CSV reports, provider contract self-test, CDFG configuration checks, engine equivalence.
 
-Steps 0-1 landed in commit `2d1b07e68`.
+Steps 0-1 landed in commits `2d1b07e68` and `9dc08eacb`.
 
-Carry-forward items for step 3 (details in the contract doc §5-§6):
-1. Instantiate `cdfg_provider_checker` on the engine-provider boundary in `cdfg_tb.sv` *before* touching the engine.
-2. Drive `abort_i = eng_q.valid && eng_killed_now`. The `killed` flag stays set after a running job is killed, so the bare flag would assert `abort_i` together with the next `start_i` and hang the engine.
-3. `E_HOLD` appears unreachable in Phase 1 (the engine dispatches only when the result buffer is free), so a delayed `ack_i` through the engine is untested; steps 11/12 must add that test rather than rely on the existing suite.
-4. Print the `DONE` trace line only on the first cycle `done_o` is seen, or the CSVs change.
+Gates and notes for the next steps:
+1. **Equivalence stays on through step 8.** Steps 4-7 must keep `autoisa_direct_ci_equiv.sh` green; it compares against `verif/tb/cvxif_cdfg/cdfg_engine_phase1_ref.sv`, a frozen copy of the Phase-1 engine that must not be edited. Its seven mutations name source lines of the engine and of `cdfg_prov_legacy.sv`; when those lines move (steps 4-6), move the mutations with them rather than dropping them. Retire the reference when behaviour is changed on purpose (step 9 adds an instruction; the equivalence testbench only issues the two Phase-1 operations, so it can stay as long as their timing is meant to hold).
+2. **Steps 4/5:** each new provider goes into `cdfg_provider_contract_tb.sv` (instance, output mux, reference model) and replaces its half of `cdfg_prov_legacy.sv`. The provider still needs to know which datapath to run; until step 7 that is the Phase-1 opcode.
+3. **Step 6/7:** when `cdfg_cfg_pkg` is first imported, add it to `core/Flist.cva6`, `core/Flist.cva6_gate` and `verif/tb/cvxif_cdfg/Flist.cdfg` (after `cvxif_instr_pkg.sv`). It has only been compiled by the standalone consistency testbench so far, not with the core's Verilator flags.
+4. **Step 7:** the `ACCEPT` trace must print `cdfg_cfg_pkg::cdfg_name(id)`; the names are generated to equal the Phase-1 opcode names (`DELAY`, `CDFG_DEMO`) so the CSVs do not change.
+5. **Steps 11/12:** a delayed `ack` cannot be produced through the engine by any stimulus (the result buffer is always free when a job finishes). Keep testing it at provider level; do not plan an engine-level test for it.
 
 ## 1. Goal
 
@@ -79,24 +97,34 @@ Key rules (checker ids C1-C6 in the contract doc):
 - `done_o` is a function of registers only and rises in the *last compute cycle*, so `engine_lat` is identical to Phase 1.
 - `operands_i`/`params_i` are valid only in the start cycle; no `hartid`/`id`/`job_seq`/`cdfg_id`/latency crosses the boundary (the engine owns identity and never counts cycles).
 
-### 3.2 Configuration (compile-time package, generated)
+### 3.2 Configuration (implemented in step 2)
 
-`core/cvxif_example/include/cdfg_cfg_pkg.sv`, one table entry per CDFG:
+Source of truth: `config/cdfg/cdfg_table.yaml` (schema documented in its header comment).
+`util/gen_cdfg_cfg.py` validates it and writes `core/cvxif_example/include/cdfg_cfg_pkg.sv`, which
+is committed so that building the RTL never needs Python. Never edit the package by hand;
+`python3 util/gen_cdfg_cfg.py --check` (part of the regression) fails if it is stale, and
+`--list` prints the table with the assembler `.insn` line of every CDFG.
 
-| Field | Meaning |
-|---|---|
-| `cdfg_id` | Stable index; used by decode, dispatch, trace, result correlation |
-| `name` | Mnemonic (`cus_delay`, `cus_cdfg_demo`, …) for macros/trace |
-| `encoding` | `instr`/`mask` match (CUSTOM-3 / MADD space) |
-| `operand_bindings` | Which of rs1/rs2/rs3 are read and their order/meaning → derives `register_read` |
-| `params` | Legal values + extraction rule from the instruction (e.g. `lat_sel` in `instr[27:25]`) |
-| `provider` | Provider module/parameterization bound to this id |
-| `result_meta` | Width, `writeback` behaviour, status presence |
+| YAML field | Meaning | In the generated package |
+|---|---|---|
+| `class` | Opcode, id field, parameter field, reserved ids of the one CDFG instruction class (§7.1) | `CdfgClassOpcode`, `CdfgIdWidth`, `CdfgParamWidth` |
+| `id` | Stable identity; the value of the instruction's id field | `CDFG_ID_<NAME>`, `CdfgCfg[i].id` |
+| `name`, `mnemonic` | Trace name (`NAME`) and assembler macro name | `cdfg_name()`, comments |
+| `operands` | Which of rs1/rs2/rs3 are read, in order, with their meaning | `register_read` |
+| `params` | Named fields packed LSB-first into the parameter field, with legal values | `param_mask`, `param_width` |
+| `provider` | Module implementing the provider contract | comment only (see below) |
+| `result` | `writeback`, `status_width` | `writeback`, `status_width` |
+| `reference`, `latency` | rd value and dispatch→done cycles as expressions | comments; used by the generator tests (and by step 13 for reference models and vectors) |
+| `legacy_alias` | Phase-1 encoding that still decodes to this CDFG | `has_alias`, `alias_instr`, `alias_mask` |
 
-Source of truth: a small YAML/JSON file (`config/cdfg/cdfg_table.yaml`) plus a generator
-script (`util/gen_cdfg_cfg.py`) that emits the SV package, the assembler macros, the C
-reference-model stubs and the unit-TB vector table. Per decision 3 (§7) the YAML file and a
-first generator (SV package only) come in step 2; macros, C stubs and TB vectors follow in step 13.
+The package also provides `cdfg_decode(instr)` → `{hit, is_alias, idx, id, param}`: one function
+for both the class encoding and the legacy aliases, with one parameter-extraction rule
+(`instr[31:25] & param_mask`). `idx` is the dense position in `CdfgCfg` (what the dispatcher
+indexes providers with); `id` is the sparse, stable identity (what the trace prints).
+
+Not generated yet: the provider instantiations. A package cannot select a module by name, so the
+dispatcher (step 6) needs a generated `generate` block or include file; assembler macros, C
+reference models and testbench vectors follow in step 13.
 
 ### 3.3 Dispatcher / registry
 
@@ -108,26 +136,26 @@ dispatcher is the seam where multi-engine concurrency would later attach.
 ## 4. Work breakdown
 
 Each step must leave `bash verif/regress/run_autoisa_direct_ci_all.sh` green before the next starts
-(run it from the activated venv). The command now has three stages: engine unit testbench, full-core
-tests + CSV reports, provider contract self-test. Until step 9 adds a new instruction, "green" also
+(run it from the activated venv). The command now has five stages: engine unit testbench, full-core
+tests + CSV reports, provider contract self-test, CDFG configuration checks, engine equivalence. Until step 9 adds a new instruction, "green" also
 means `git status --short results/` prints nothing (CSVs byte-identical to the baseline).
 
 | # | Task | Output | Notes |
 |---|---|---|---|
 | 0 | **Baseline**: run the Phase-1 command; record 332 unit checks + directed/random/overlap pass. **DONE** (2026-11-12) | The committed `results/autoisa_direct_ci/*.csv` are the baseline (reproduced byte-identically) | Regression oracle for every later step. Required building the local tool environment first (`AUTOISA_DIRECT_CI_SETUP.md`) |
 | 1 | **Define the contract**: provider ports, lifecycle rules, abort semantics; spec + checker. **DONE**: `AUTOISA_DIRECT_CI_PROVIDER_CONTRACT.md`, `cdfg_provider_checker.sv`, `cdfg_prov_ref.sv`, `cdfg_provider_contract_tb.sv`, `autoisa_direct_ci_provider_contract.sh` | contract doc + checker | `done` is level-held until `ack` (decision 2); design the contract against the variable-latency provider |
-| 2 | **YAML schema + generator v0**: `cdfg_table.yaml` with the two existing entries, `cdfg_id`, params, operand bindings, encoding bits (§7.1); generator emits `cdfg_cfg_pkg.sv` | `cdfg_table.yaml`, `util/gen_cdfg_cfg.py` | Generated output committed so builds do not require Python |
-| 3 | **Refactor engine**: strip datapath/`E_RUN*` out of `cdfg_engine.sv`; engine = queue + dispatch + wait-done + result buffer + kill/commit. Add `cdfg_id`, `job_seq` to `job_t` | New `cdfg_engine.sv` | **Highest-risk step** — see §6 |
-| 4 | **Provider: `delay`** wrapping existing behaviour (`1<<lat_sel` cycles, rd=rs1) | `cdfg_prov_delay.sv` | Must reproduce `engine_lat` 1/2/4/8/16 |
-| 5 | **Provider: `cdfg_demo`** (3-stage graph, internal mul/add regs move here) | `cdfg_prov_demo.sv` | Must reproduce 3/6/12/24 |
-| 6 | **Dispatcher/registry** driven by config table; kill → `abort` routing | `cdfg_dispatch.sv` | |
-| 7 | **Decoder/coprocessor generalization**: generate decode entries and `is_cdfg_op` from the table; replace `latency_sel` case with table-driven param extraction; widen opcode/`cdfg_id` plumbing if the 4-bit `opcode_t` runs out | edits to `cvxif_instr_pkg.sv`, `instr_decoder.sv`, `cvxif_example_coprocessor.sv` | Encoding is decided: one `CDFG` class + `cdfg_id` field (§7 decision 1); the bit budget (§7.1) is still open. The `ACCEPT` trace prints `opcode_i.name()` today and must print the per-`cdfg_id` name instead, or the CSVs change |
-| 8 | **Regression gate** after 3–7: full Phase-1 suite, results bit-identical latencies | Green run | No behavior change allowed yet |
+| 2 | **YAML schema + generator v0**: `cdfg_table.yaml` with the two existing entries, `cdfg_id`, params, operand bindings, encoding bits (§7.1); generator emits `cdfg_cfg_pkg.sv`. **DONE** (2026-11-13) | `config/cdfg/cdfg_table.yaml`, `util/gen_cdfg_cfg.py`, `util/test_gen_cdfg_cfg.py`, `core/cvxif_example/include/cdfg_cfg_pkg.sv`, `verif/tb/cvxif_cdfg/cdfg_cfg_check_tb.sv`, `verif/regress/autoisa_direct_ci_cfg.sh` | Generated output committed so builds do not require Python. The package is not imported by any RTL yet |
+| 3 | **Refactor engine**: strip datapath/`E_RUN*` out of `cdfg_engine.sv`; engine = queue + dispatch + wait-done + result buffer + kill/commit. **DONE** (2026-11-13) | `cdfg_engine.sv` (refactored), `cdfg_prov_legacy.sv` (transitional provider), `cdfg_engine_phase1_ref.sv` (frozen reference), `cdfg_engine_equiv_tb.sv`, `autoisa_direct_ci_equiv.sh` | Was the highest-risk step; evidence in §0. `cdfg_id` / `job_seq` deferred to steps 7 / 10 (§0) |
+| 4 | **Provider: `delay`** wrapping existing behaviour (`1<<lat_sel` cycles, rd=rs1) | `cdfg_prov_delay.sv` | Must reproduce `engine_lat` 1/2/4/8/16. Carve it out of `cdfg_prov_legacy.sv`; add it to the contract testbench; equivalence must stay green |
+| 5 | **Provider: `cdfg_demo`** (3-stage graph, internal mul/add regs move here) | `cdfg_prov_demo.sv` | Must reproduce 3/6/12/24. Same gates as step 4 |
+| 6 | **Dispatcher/registry** driven by config table; kill → `abort` routing | `cdfg_dispatch.sv` | Replaces the `cdfg_prov_legacy` instance in the engine and deletes that file. Needs generated provider instantiations (a package cannot bind modules by name) |
+| 7 | **Decoder/coprocessor generalization**: generate decode entries and `is_cdfg_op` from the table; replace `latency_sel` case with table-driven param extraction; widen opcode/`cdfg_id` plumbing if the 4-bit `opcode_t` runs out | edits to `cvxif_instr_pkg.sv`, `instr_decoder.sv`, `cvxif_example_coprocessor.sv` | Encoding and bit budget are decided (§7.1) and already in the generated package, including `cdfg_decode()`. Replace the hand-written `is_cdfg_op` and `latency_sel` case with it; reject a class instruction whose id is not configured. The first run of a class-encoded instruction through the real core happens here (so far only the Phase-1 aliases have run through it). The `ACCEPT` trace prints `opcode_i.name()` today and must print the per-`cdfg_id` name instead, or the CSVs change |
+| 8 | **Regression gate** after 3–7: full Phase-1 suite, results bit-identical latencies | Green run | No behavior change allowed yet. Already enforced continuously since step 3 by the equivalence stage |
 | 9 | **Variable-latency provider** (§7.2) end-to-end: config entry, provider, macro, reference model, directed test, randomized test | `cdfg_prov_<new>.sv`, tests | Proves the goal |
 | 10 | **Trace/CSV extension**: `cdfg_id` and `job_seq` in `[cdfg]` events and `events/latency/overlap.csv`; update `cdfg_events_to_csv.py` | Updated tooling | Needed to tell CDFGs and reused ids apart |
 | 11 | **Unit TB generalization**: parameterize `cdfg_tb.sv` by config table; run the commit/kill/backpressure/queue-full matrix for **every** provider; add mixed-CDFG back-to-back queue tests (e.g. delay then demo then new) | Extended TB | Protocol checks must be provider-independent |
-| 12 | **Provider-contract checks**: assertions/TB that a provider honors `start`/`abort`/`done`, plus a deliberately slow/variable-latency provider to prove the engine does not assume fixed latency | Tests | Provider-level half exists from step 1 (`cdfg_provider_checker.sv`, `cdfg_prov_ref.sv` with data-dependent latency, mutation self-test). Remaining: run every real provider under the checker, and the engine-level tests (delayed `ack_i`, variable latency through the engine) |
-| 13 | **Generator v1**: extend v0 to macros, C reference stubs and TB vectors | Script + docs | Schema is revised once the third provider exists |
+| 12 | **Provider-contract checks**: assertions/TB that a provider honors `start`/`abort`/`done`, plus a deliberately slow/variable-latency provider to prove the engine does not assume fixed latency | Tests | Done so far: checker, data-dependent-latency reference provider, mutation self-test (step 1); `cdfg_prov_legacy` under the same testbench and the checker on the engine-provider boundary in the unit and equivalence testbenches (step 3). Remaining: each new provider, and variable latency *through the engine* (step 9) |
+| 13 | **Generator v1**: extend v0 to macros, C reference stubs and TB vectors | Script + docs | Schema is revised once the third provider exists. The `.insn` templates (`--list`) and the `reference` / `latency` expressions these need are already in the table and tested |
 | 14 | **Docs**: "How to add a CDFG" checklist (config entry, operand mapping, provider binding, software macro, reference model, tests); update Phase-1 docs and CLAUDE.md pointers | `AUTOISA_DIRECT_CI_ADDING_A_CDFG.md` | Walk it once with a fresh dummy CDFG to validate the doc |
 | 15 | **Results doc**: `AUTOISA_DIRECT_CI_PHASE2_RESULTS.md` mirroring the Phase-1 results format | Report | |
 
@@ -143,12 +171,13 @@ The existing demo is a fixed 3-stage mul/add/xor graph. The new CDFG should diff
 
 ## 6. Risks and how to handle them
 
-1. **Protocol regression during the engine refactor.** Kill-wins-same-cycle, DONE-state kill,
+1. **Protocol regression during the engine refactor.** *Outcome (step 3): none found; the
+   refactored engine is cycle-identical to Phase 1 under random stimulus (§0).* Original risk: kill-wins-same-cycle, DONE-state kill,
    HOLD-under-backpressure and commit-at-issue are subtle in the current FSM. Mitigation: step 8
    gate; keep the Phase-1 unit TB unchanged until the refactor passes it as-is.
    Known hazards found while writing the contract (stale `killed` flag vs. `abort_i`, unreachable
    `E_HOLD`, `DONE` trace on a level signal) are listed in §0 and in the contract doc §5.
-2. **Opcode / bit budget.** One `CDFG` class uses one of the 3 free `opcode_t` values; the real constraint is fitting `cdfg_id` + params into the instruction (§7.1). Settle on paper before step 7.
+2. **Opcode / bit budget.** Settled in step 2 (§7.1): NMADD opcode, 7 usable ids, 7 parameter bits for <=2-operand CDFGs and 2 for 3-operand ones. Remaining exposure: the class sits in the FP R4 opcode space, so it only works on targets without the F extension (true for `cv32a65x`, and already true of Phase-1 `cus_mac` / `cus_cdfg_demo`); and class-encoded instructions have not yet run through the real core (step 7).
 3. **rs3 forwarding bug** (known limitation in Phase-1 results §2): randomized full-core tests
    of any rs3-using CDFG remain flaky. Out of scope for Phase 2: the new provider uses <=2 operands and rs3-using CDFGs (`cdfg_demo`) stay verified engine-direct for randomized tests.
 4. **Timing/area of the dispatch mux** is irrelevant for simulation but should be noted for
@@ -160,18 +189,38 @@ The existing demo is a fixed 3-stage mul/add/xor graph. The new CDFG should diff
 
 | # | Decision | Choice | Consequences for the plan |
 |---|---|---|---|
-| 1 | Instruction encoding | **One CDFG opcode class + `cdfg_id` field** | One `opcode_t` value (`CDFG`) and one decode entry; `is_cdfg_op` is a class match; decoder looks up `register_read` and param-extraction by `cdfg_id`. Unknown `cdfg_id` inside the class must be rejected (not accepted) so it cannot stall the engine. Existing `cus_delay` / `cus_cdfg_demo` become ids 0/1; keep their Phase-1 encodings as decode aliases until the Phase-1 tests/macros are migrated, so the regression oracle stays valid. **Bit budget must be fixed first** (see below). |
+| 1 | Instruction encoding | **One CDFG opcode class + `cdfg_id` field** | One `opcode_t` value (`CDFG`) and one decode entry; `is_cdfg_op` is a class match; decoder looks up `register_read` and param-extraction by `cdfg_id`. Unknown `cdfg_id` inside the class must be rejected (not accepted) so it cannot stall the engine. Existing `cus_delay` / `cus_cdfg_demo` are ids **1 / 2** (id 0 is reserved, §7.1); their Phase-1 encodings stay as decode aliases until the Phase-1 tests/macros are migrated, so the regression oracle stays valid. Bit budget: settled, see below. |
 | 2 | `done` handshake | **Level held until engine acknowledges** | Provider raises `done` + `result` and holds both until `ack` from the engine; engine asserts `ack` once the result is deposited in the result buffer (or the job is aborted). `abort` clears `done` without an `ack`. Assertions: `done` stable until `ack`/`abort`; no new `start` until `done` is cleared. |
 | 3 | Config source | **YAML + generator** | `config/cdfg/cdfg_table.yaml` is the source of truth from the start; `util/gen_cdfg_cfg.py` emits `cdfg_cfg_pkg.sv`, decode table, assembler macros, C reference-model stubs and TB vector table. The generator is split: v0 (SV package) in step 2, v1 (macros, C stubs, TB vectors) in step 13. |
 | 4 | First new provider | **Variable-latency provider first** | It drives the contract design: the provider interface, abort semantics and `ack` handshake are defined against it, not retrofitted. Keep it to <=2 operands (rs1, rs2) so it does not depend on the known core rs3-forwarding bug; the rs3 fix stays out of Phase 2 scope. |
 
-### 7.1 Bit budget to settle before step 7
-The class encoding must hold `cdfg_id` plus the per-CDFG param (e.g. `lat_sel`) in the free bits of one format.
-Proposal to validate on paper before coding: use the R4-type MADD space, `funct3 = 010`
-(already unused), with `funct2` (2 bits) + a fixed id field. The R4 `rs3` field is a real operand for 3-operand
-CDFGs, so ids must live outside it; if `funct2` is too small for id + params, fall back to R-type CUSTOM-3
-with `funct7` (7 bits) as `{cdfg_id, param}` and restrict the class to <=2 register operands. Pick one and record it in the YAML
-schema (`encoding.id_bits`, `encoding.param_bits`) before the generator is written.
+### 7.1 Class encoding and bit budget (settled in step 2)
+
+```
+ 31     27 26 25 24  20 19  15 14  12 11   7 6      0
++---------+-----+------+------+------+------+--------+
+|   rs3   | f2  | rs2  | rs1  |  id  |  rd  | NMADD  |   3 operands   (R4-type)
++---------+-----+------+------+------+------+--------+
+|     funct7    | rs2  | rs1  |  id  |  rd  | NMADD  |   <= 2 operands (R-type)
++---------------+------+------+------+------+--------+
+```
+
+| Item | Choice | Reason |
+|---|---|---|
+| Opcode | `NMADD`, `7'b1001111` | **Constraint found in the core:** `core/decoder.sv` takes the CV-X-IF rs3 register from `instr[31:27]` only for MADD/MSUB/NMSUB/NMADD; for every other opcode (including CUSTOM-0..3) it uses the `rd` field. A 3-operand CDFG that also writes `rd` therefore needs one of these four opcodes unless the core decoder is changed. The fallback in the first draft of this section (R-type CUSTOM-3, <=2 operands) could not have carried `cus_cdfg_demo`. |
+| `cdfg_id` | `funct3`, `instr[14:12]` | The only field that is free in both formats. 8 values; **id 0 is reserved** because `funct3=000` is the existing `NMADD_RS3_R4` example instruction, leaving 7 usable ids. |
+| Parameters | `instr[31:25]` | 7 bits when rs3 is not an operand (plain `funct7`), 2 bits (`instr[26:25]`, `funct2`) when it is. Bits a CDFG does not declare must be zero or the instruction is not accepted. |
+| Legacy aliases | Phase-1 encodings of `cus_delay` (CUSTOM-3, funct3=010) and `cus_cdfg_demo` (MADD, funct3=010) | Their `lat_sel` already sits in `instr[27:25]` / `instr[26:25]`, i.e. in the same bits as the class parameter field, so one extraction rule serves both. |
+| Assembler | `.insn r NMADD, <id>, <params>, rd, rs1, rs2[, rs3]` | Standard R / R4 forms; assembled and decoded back by the generator tests. |
+
+Checked, not assumed:
+- No class or alias encoding overlaps any existing `CoproInstr` entry; the Phase-1 decoder accepts no class-encoded instruction (consistency testbench, rules K3/K6).
+- For a <=2-operand CDFG the core still presents `x[instr[31:27]]` as rs3, but drops the dependency when the coprocessor answers `register_read[2]=0` (`core/issue_read_operands.sv`, the `~x_issue_resp_i.register_read[2]` branch). Read in the code; first exercised at run time in step 7.
+
+Known limits and the way out:
+- 7 CDFGs. More ids: add a second R4 opcode (MSUB or NMSUB, also with only `funct3=000` in use) as a further class opcode.
+- Targets with the F extension decode these opcodes as FP instructions and never offload them. Lifting both this and the opcode restriction means one added opcode in the R4 list of `core/decoder.sv` (e.g. CUSTOM-2); deliberately not done, to keep Phase 2 out of the core.
+- A 3-operand CDFG gets only 2 parameter bits.
 
 ### 7.2 Variable-latency provider (`cdfg_prov_varlat`)
 Candidate: iterative data-dependent operation, e.g. `rd = popcount-accumulate(rs1) ^ rs2`, or
@@ -195,9 +244,10 @@ rest against the regression oracle, followed by one advanced-model review of the
 
 ## 9. Exit criteria
 
+- [ ] CDFG configuration checks pass (generated package current, generator tests, consistency with the decoder) — true today; must stay true.
 - [ ] Provider contract self-test passes (legal run + all mutations) — true today; must stay true.
 - [ ] Phase-1 command passes with no change to measured latencies (1/2/4/8/16 and 3/6/12/24) or unit-check count (≥ 332).
-- [ ] `cdfg_engine.sv` contains no CDFG-specific datapath or opcode `case`.
+- [ ] `cdfg_engine.sv` contains no CDFG-specific datapath or opcode `case`. *(Datapath and opcode decisions are gone since step 3; the engine still carries the Phase-1 `opcode` through to the provider until step 7.)*
 - [ ] ≥ 3 providers selected purely by config `cdfg_id`, incl. one structurally different.
 - [ ] Unit TB protocol matrix (kill ×3 states + race, backpressure 1/2/4/8, queue-full, commit gate) passes for every provider and for mixed back-to-back CDFGs.
 - [ ] Events/CSV carry `cdfg_id` and `job_seq`; reused transaction ids are distinguishable.

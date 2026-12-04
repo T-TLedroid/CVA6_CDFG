@@ -25,9 +25,15 @@ Spike must be provided by hand; see [`AUTOISA_DIRECT_CI_SETUP.md`](./AUTOISA_DIR
 
 Runs the unit TB + all directed/randomized/overlap tests (built with
 `+define+CDFG_EVENT_TRACE`) and writes `results/autoisa_direct_ci/{events,*** latency,overlap}.csv`.
-Since Phase 2 step 1 it also runs, as a third stage, the provider contract self-test
-(`autoisa_direct_ci_provider_contract.sh`). Exit 0 only if every unit case, every directed
-test and the contract self-test pass.
+Phase 2 added three more stages to the same command: the provider contract self-test
+(`autoisa_direct_ci_provider_contract.sh`), the CDFG configuration checks
+(`autoisa_direct_ci_cfg.sh`) and the engine equivalence check (`autoisa_direct_ci_equiv.sh`).
+Exit 0 only if every unit case, every directed test and all Phase-2 stages pass.
+
+The results in this document were measured on the Phase-1 engine. Phase 2 (step 3) has since
+moved the datapath out of `cdfg_engine.sv` into a provider; the equivalence stage shows the
+refactored engine produces identical outputs and event traces in every cycle, so every number
+below still holds, and the CSVs regenerate byte-identically.
 
 **Re-verified 2026-11-12** on the current machine (Ubuntu 24.04, toolchain at
 `/home/user/cva6toolchain`, freshly built Verilator 5.008 and Spike): 332 unit checks, all five

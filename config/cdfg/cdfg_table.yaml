@@ -1,0 +1,100 @@
+# AutoISA Direct-CI -- CDFG configuration table (Phase 2, schema version 1).
+#
+# Source of truth for every CDFG the Direct-CI engine can execute. The generator
+#
+#     python3 util/gen_cdfg_cfg.py            # rewrite the generated files
+#     python3 util/gen_cdfg_cfg.py --check    # fail if they are stale
+#
+# turns this file into core/cvxif_example/include/cdfg_cfg_pkg.sv. Never edit the
+# generated package by hand. Plan and status: AUTOISA_DIRECT_CI_PHASE2_PLAN.md.
+#
+# ---------------------------------------------------------------------------
+# Encoding of the CDFG class (one major opcode, cdfg_id in funct3)
+#
+#   31     27 26 25 24  20 19  15 14  12 11   7 6      0
+#  +---------+-----+------+------+------+------+--------+
+#  |   rs3   | f2  | rs2  | rs1  |  id  |  rd  | opcode |   3 operands  (R4-type)
+#  +---------+-----+------+------+------+------+--------+
+#  |     funct7    | rs2  | rs1  |  id  |  rd  | opcode |   <= 2 operands (R-type)
+#  +---------------+------+------+------+------+--------+
+#
+#   * The parameter field is instr[31:25]. A CDFG that reads rs3 only owns
+#     instr[26:25] (2 bits); one that does not owns all 7 bits.
+#   * Parameter-field bits a CDFG does not declare must be zero, otherwise the
+#     instruction is not accepted.
+#   * The opcode must be one of MADD/MSUB/NMSUB/NMADD: the CVA6 decoder takes rs3
+#     from instr[31:27] only for those four (core/decoder.sv, "imm_select");
+#     for any other opcode it reads the rd field instead. So the class works on
+#     targets without the F extension (e.g. cv32a65x), like Phase-1 cus_mac and
+#     cus_cdfg_demo.
+#   * funct3 = 000 of NMADD is the pre-existing NMADD_RS3_R4 example instruction,
+#     so id 0 is reserved.
+#
+# Per-CDFG fields
+#   id            unique, inside the id field, not reserved. Never reuse or renumber.
+#   name          lower_snake_case; NAME (upper case) is what the event trace prints.
+#   mnemonic      assembler macro name.
+#   provider      SystemVerilog module implementing the provider contract
+#                 (AUTOISA_DIRECT_CI_PROVIDER_CONTRACT.md).
+#   operands      register operands in order, each {reg: rs1|rs2|rs3, name: ...}.
+#                 The provider sees them at operands_i[0..2] = rs1, rs2, rs3.
+#   params        named fields packed LSB-first into the parameter field.
+#                 `values` lists the legal values (documentation and test
+#                 generation; the decoder accepts the whole field width).
+#   result        writeback: the instruction writes rd.
+#                 status_width: provider status bits (0 = none).
+#   reference     value written to rd, as an expression over operand and
+#                 parameter names; arithmetic is modulo 2^XLEN.
+#   latency       engine cycles from dispatch to done, as an expression (may use
+#                 operands for data-dependent latency).
+#   legacy_alias  optional Phase-1 encoding that keeps decoding to this CDFG so
+#                 the Phase-1 tests stay bit-exact. instr/mask as 32-bit strings.
+# ---------------------------------------------------------------------------
+
+schema_version: 1
+
+class:
+  name: CDFG
+  opcode: NMADD                    # 7'b1001111
+  id_field: {msb: 14, lsb: 12}     # funct3
+  param_field: {msb: 31, lsb: 25}  # funct7; only [26:25] when rs3 is an operand
+  reserved_ids: [0]                # funct3=000 is NMADD_RS3_R4
+
+cdfgs:
+  - id: 1
+    name: delay
+    mnemonic: cus_delay
+    provider: cdfg_prov_delay
+    description: Pure latency probe, rd = rs1 after (1 << lat_sel) engine cycles.
+    operands:
+      - {reg: rs1, name: a}
+    params:
+      - {name: lat_sel, width: 3, values: [0, 1, 2, 3, 4]}
+    result: {writeback: true, status_width: 0}
+    reference: "a"
+    latency: "1 << lat_sel"
+    legacy_alias:
+      # cus_delay rd, rs1, lat : CUSTOM-3, funct3=010, funct7 = 0000:lat_sel
+      instr: "00000_00_00000_00000_0_10_00000_1111011"
+      mask:  "11110_00_00000_00000_1_11_00000_1111111"
+
+  - id: 2
+    name: cdfg_demo
+    mnemonic: cus_cdfg_demo
+    provider: cdfg_prov_demo
+    description: >-
+      Three-stage demo graph, rd = ((rs1 * rs2) + rs3) ^ (rs1 + rs3); each stage
+      takes (1 << lat_sel) engine cycles.
+    operands:
+      - {reg: rs1, name: a}
+      - {reg: rs2, name: b}
+      - {reg: rs3, name: c}
+    params:
+      - {name: lat_sel, width: 2, values: [0, 1, 2, 3]}
+    result: {writeback: true, status_width: 0}
+    reference: "((a * b) + c) ^ (a + c)"
+    latency: "3 * (1 << lat_sel)"
+    legacy_alias:
+      # cus_cdfg_demo rd, rs1, rs2, rs3, lat : MADD, funct3=010, funct2 = lat_sel
+      instr: "00000_00_00000_00000_0_10_00000_1000011"
+      mask:  "00000_00_00000_00000_1_11_00000_1111111"

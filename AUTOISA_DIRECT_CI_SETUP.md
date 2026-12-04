@@ -9,7 +9,7 @@
 
 ```bash
 source /home/user/cva6_UROP/.venv/bin/activate
-bash verif/regress/run_autoisa_direct_ci_all.sh     # ~1.5 min once the core model is built
+bash verif/regress/run_autoisa_direct_ci_all.sh     # ~2.5 min (rebuilds the core model when RTL changed)
 deactivate                                          # restores the previous environment
 ```
 
@@ -20,13 +20,24 @@ Expected output of the one command:
 
 | Stage | Pass marker |
 |---|---|
-| `[1/3]` engine unit testbench | `[cdfg_tb] SUMMARY: 332 checks passed, 0 FAILED` |
-| `[2/3]` full core (cv32a65x) + CSV reports | five `SUCCESS` lines: `cvxif_mac`, `cvxif_delay`, `cvxif_cdfg_demo`, `autoisa_direct_ci_correctness`, `autoisa_direct_ci_overlap` |
-| `[3/3]` provider contract self-test (Phase 2) | `PASS (20000 cycles, rules C1-C6 clean)`, eight `mutation N  caught by Cx  ok`, `=== provider contract self-test: PASS ===` |
+| `[1/5]` engine unit testbench | `[cdfg_tb] SUMMARY: 332 checks passed, 0 FAILED` |
+| `[2/5]` full core (cv32a65x) + CSV reports | five `SUCCESS` lines: `cvxif_mac`, `cvxif_delay`, `cvxif_cdfg_demo`, `autoisa_direct_ci_correctness`, `autoisa_direct_ci_overlap` |
+| `[3/5]` provider contract self-test (Phase 2) | `PASS (cdfg_prov_ref, 20000 cycles, rules C1-C6 clean)`, eight `mutation N  caught by Cx  ok`, `PASS (cdfg_prov_legacy, 200000 cycles, rules C1-C6 clean)`, `=== provider contract self-test: PASS ===` |
+| `[4/5]` CDFG configuration checks (Phase 2) | `cdfg_cfg_pkg.sv is up to date`, `[gen_cdfg_cfg test] 8 passed, 0 failed, 0 skipped`, `[cdfg_cfg_check] PASS: ... 0 failed`, `=== CDFG configuration checks: PASS ===` |
+| `[5/5]` engine equivalence (Phase 2) | three `seed N PASS: 300000 cycles, outputs identical, event traces identical`, seven `mutation ... rejected: ...  ok`, `=== engine equivalence: PASS ===` |
 | end | `ALL PHASE-1 VERIFICATION PASSED`, exit status 0 |
 
 Stage 2 rewrites `results/autoisa_direct_ci/*.csv`. They are deterministic, so
 `git status --short results/` printing nothing means the run reproduced the committed results.
+
+Stage 4 can also prove that its consistency check rejects wrong tables (seven mutations, about
+2 extra minutes; not part of the default run):
+
+```bash
+bash verif/regress/autoisa_direct_ci_cfg.sh --mutations
+```
+
+Stage 4 needs PyYAML (in the venv) and the RISC-V assembler (`RISCV`).
 
 ## 2. What is installed where
 
@@ -39,6 +50,8 @@ Stage 2 rewrites `results/autoisa_direct_ci/*.csv`. They are deterministic, so
 | Boost (for Spike) | `tools/boost-local/` | 1.83, unpacked from Ubuntu `.deb`s | no |
 | Unit-TB build dir | `tools/cdfg_tb_obj/` | generated | no |
 | Contract self-test build dir | `tools/cdfg_provider_contract_obj/` | generated | no |
+| Configuration check build dir | `tools/cdfg_cfg_check_obj/` | generated | no |
+| Equivalence build dirs | `tools/cdfg_equiv_obj/`, `tools/cdfg_equiv_obj.mut/` | generated | no |
 
 Machine: Ubuntu 24.04. The system Verilator (`/usr/bin/verilator`, 5.020) is **not** usable for
 the full-core flow: `cva6.py` refuses any version other than 5.008.

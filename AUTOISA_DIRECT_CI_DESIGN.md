@@ -9,8 +9,9 @@
 > vectors, module-level commit/kill testbench) in place and passing; results in
 > [`AUTOISA_DIRECT_CI_RESULTS.md`](./AUTOISA_DIRECT_CI_RESULTS.md).
 > Phase 2 (configuration-driven CDFG providers) is tracked in
-> [`AUTOISA_DIRECT_CI_PHASE2_PLAN.md`](./AUTOISA_DIRECT_CI_PHASE2_PLAN.md); this document
-> still describes the engine as it is in the code today.
+> [`AUTOISA_DIRECT_CI_PHASE2_PLAN.md`](./AUTOISA_DIRECT_CI_PHASE2_PLAN.md). Section 4 reflects
+> the Phase-2 engine/provider split (step 3); the instruction encodings, coprocessor
+> integration and behaviour described here are unchanged.
 
 ## 1. What was built
 
@@ -98,26 +99,39 @@ from the existing ones. Assembler macros live in
 **Request queue** — depth 2, two entries `q0` (head) + `q1` (tail).
 `queue_free_o = !q1.valid`. Push fills the lowest empty slot; pop shifts `q1→q0`.
 
-**Execution engine** — one FSM:
+**Engine slot and provider** — since Phase 2 (step 3) the engine contains no datapath.
+The engine slot `eng_q` holds only the identity of the running job (`valid`,
+`commit_seen`, `hartid`, `id`, `rd`); the computation runs in a *provider* behind the
+contract in [`AUTOISA_DIRECT_CI_PROVIDER_CONTRACT.md`](./AUTOISA_DIRECT_CI_PROVIDER_CONTRACT.md):
 
 ```
-E_IDLE ──(pop live head)──► E_RUN1 ──cnt──► {DELAY: deposit rd=rs1} 
-                                     │
-                                     (CDFG) ──► E_RUN2 ──cnt──► E_RUN3 ──cnt──► deposit rd=...
-E_HOLD : result computed but result buffer busy; deposits when buffer frees.
+queue head ──start (operands, lat_sel, opcode)──► provider ──done/result──► result buffer
+                 engine slot: identity only          ▲ abort (kill)   ack (result taken)
 ```
 
-CDFG stage datapath:
+The provider today is `cdfg_prov_legacy.sv`, the two Phase-1 datapaths moved out of the
+engine unchanged:
+
+```
+P_IDLE ──start──► P_RUN1 ──cnt──► {DELAY: done, rd=rs1}
+                           │
+                           (CDFG) ──► P_RUN2 ──cnt──► P_RUN3 ──cnt──► done, rd=...
+```
 
 | Stage | State | Computes (parallel where shown) |
 |---|---|---|
-| 1 | `E_RUN1` | `n_mul = rs1*rs2`  ‖  `n_addB = rs1+rs3` |
-| 2 | `E_RUN2` | `n_addA = n_mul + rs3` |
-| 3 | `E_RUN3` | `rd = n_addA ^ n_addB` |
+| 1 | `P_RUN1` | `n_mul = rs1*rs2`  ‖  `n_addB = rs1+rs3` |
+| 2 | `P_RUN2` | `n_addA = n_mul + rs3` |
+| 3 | `P_RUN3` | `rd = n_addA ^ n_addB` |
 
-Each stage counts down `cnt = 1<<lat_sel` cycles. A kill in any running state
-(`eng_killed_now = eng.killed || kill_for(eng)`) immediately aborts to `E_IDLE`
-and discards the compute.
+Each stage counts down `cnt = 1<<lat_sel` cycles. `done` is raised in the last compute
+cycle and held until the engine acknowledges it, which it does in that same cycle (the
+result buffer is always free then), so the latencies are those of Phase 1. A kill of the
+running job (`eng_kill`) aborts the provider immediately and discards the compute.
+
+The Phase-1 in-engine FSM (`E_IDLE/E_RUN1..3/E_HOLD`) survives only as the frozen
+reference model `verif/tb/cvxif_cdfg/cdfg_engine_phase1_ref.sv`, against which the
+refactored engine is checked cycle by cycle (`verif/regress/autoisa_direct_ci_equiv.sh`).
 
 **Result buffer** — depth 1 (`rbuf`). A computed result deposits only when the
 buffer is free (`bbuf_free = !rbuf.valid`), so an unconsumed result is never
@@ -125,7 +139,8 @@ overwritten. The buffer drains on `result_valid && result_ready`, or is deleted
 if its job is killed.
 
 **Job state** — `commit_seen` / `killed` are carried as flags on the queue
-entries, engine slot, and result buffer. The same-cycle commit-at-issue of the
+entries and the result buffer; the engine slot carries `commit_seen` only (a killed
+running job is aborted at once, so it needs no `killed` flag). The same-cycle commit-at-issue of the
 real core is captured at push time (`init_commit_seen`), so directed tests see
 results as soon as compute completes.
 
@@ -186,7 +201,8 @@ only exercisable at module level — the remaining testbench work.
 ## 8. File inventory
 
 **New**
-- `core/cvxif_example/cdfg_engine.sv` — the Direct-CI substrate (queue + engine + result buffer + job state).
+- `core/cvxif_example/cdfg_engine.sv` — the Direct-CI substrate (queue + engine slot + result buffer + job state; no datapath since Phase 2 step 3).
+- `core/cvxif_example/cdfg_prov_legacy.sv` — the `cus_delay` / `cus_cdfg_demo` datapaths as a provider (Phase 2 step 3; transitional).
 - `verif/tests/custom/cv_xif/cvxif_delay.S`, `cvxif_cdfg_demo.S` — directed self-check tests.
 
 **Modified**
@@ -194,7 +210,7 @@ only exercisable at module level — the remaining testbench work.
 - `core/cvxif_example/instr_decoder.sv` — emits `latency_sel_o`.
 - `core/cvxif_example/cvxif_example_coprocessor.sv` — engine instance, issue routing, result arbiter, commit/backpressure wiring.
 - `core/include/issue_stage.sv`, `core/issue_read_operands.sv`, `core/include/build_config_pkg.sv` — rs3 forwarding fixes.
-- `core/Flist.cva6`, `core/Flist.cva6_gate` — added `cdfg_engine.sv`.
+- `core/Flist.cva6`, `core/Flist.cva6_gate` — added `cdfg_engine.sv` and `cdfg_prov_legacy.sv`.
 - `verif/tests/custom/cv_xif/cvxif_macros.h` — `cus_delay` / `cus_cdfg_demo` macros.
 - `verif/tests/testlist_cvxif.yaml` — testlist entries.
 
