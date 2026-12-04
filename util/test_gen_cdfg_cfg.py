@@ -98,6 +98,16 @@ NEGATIVE = [
     ("reference uses an unknown name", lambda r: _third(r, reference="a + z"), "unknown name"),
     ("reference uses a function call", lambda r: _third(r, reference="abs(a)"), "not allowed"),
     ("reference uses division", lambda r: _third(r, reference="a / b"), "not allowed"),
+    ("comparison used as a value", lambda r: _third(r, reference="a < b"),
+     "only allowed as the condition"),
+    ("conditional on a non-comparison", lambda r: _third(r, reference="a if b else 0"),
+     "must be one comparison"),
+    ("conditional on a chained comparison",
+     lambda r: _third(r, reference="a if 0 < a < b else b"), "must be one comparison"),
+    ("conditional on a boolean operator",
+     lambda r: _third(r, reference="a if a < 1 and b < 1 else b"), "must be one comparison"),
+    ("conditional uses an unknown name",
+     lambda r: _third(r, latency="1 if z < 2 else 2"), "unknown name"),
     ("latency below one cycle", lambda r: by_name(r, "delay").update(latency="lat_sel"),
      "below 1 cycle"),
     ("writeback without reference", lambda r: by_name(r, "delay").pop("reference"),
@@ -257,6 +267,14 @@ def test_expressions():
     assert g.eval_expr("-a", dict(a=1), 32) == 0xFFFFFFFF
     assert g.eval_expr("~a & 15", dict(a=5), 32) == 10
     assert g.eval_expr("3 * (1 << lat_sel)", dict(lat_sel=3)) == 24
+    # Conditional: binds loosest, so the shift needs no parentheses.
+    wrap6 = "1 << lat_sel if lat_sel <= 5 else 1"
+    assert [g.eval_expr(wrap6, dict(lat_sel=v)) for v in range(8)] == [1, 2, 4, 8, 16, 32, 1, 1]
+    for op, want in (("<", 1), ("<=", 1), (">", 0), (">=", 0), ("==", 0), ("!=", 1)):
+        assert g.eval_expr(f"1 if a {op} b else 0", dict(a=1, b=2)) == want, op
+    # With xlen, values wrap first, so comparisons are unsigned: -1 is 2^32 - 1.
+    assert g.eval_expr("1 if -a > b else 0", dict(a=1, b=5), 32) == 1
+    assert g.expr_names("t", "x if y < 3 else z << w") == {"x", "y", "z", "w"}
 
 
 def _toolchain():

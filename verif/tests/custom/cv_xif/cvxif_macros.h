@@ -66,8 +66,9 @@
 
 # CUS_DELAY rd, rs1, lat -> rd = rs1 after (1<<lat) engine cycles (pure latency
 # probe). lat in {0..4} -> 1,2,4,8,16 cycles, encoded in funct7[2:0]
-# (funct7[6:3]=0 is the fixed base). CUSTOM-3 opcode, funct3 = 0x2. rs2 field is
-# unused (x0); the coprocessor reads only rs1.
+# (funct7[6:3]=0 is the fixed base). lat 5 -> 32 cycles; lat 6 and 7 -> 1 cycle
+# (the engine's 6-bit stage counter wraps). CUSTOM-3 opcode, funct3 = 0x2. rs2
+# field is unused (x0); the coprocessor reads only rs1.
 .macro  cus_delay rd, rs1, lat
     .insn r CUSTOM_3, 0x2, \lat, \rd, \rs1, x0
 .endm

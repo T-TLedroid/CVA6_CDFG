@@ -33,7 +33,9 @@ Exit 0 only if every unit case, every directed test and all Phase-2 stages pass.
 The results in this document were measured on the Phase-1 engine. Phase 2 (step 3) has since
 moved the datapath out of `cdfg_engine.sv` into a provider; the equivalence stage shows the
 refactored engine produces identical outputs and event traces in every cycle, so every number
-below still holds, and the CSVs regenerate byte-identically.
+below still holds. The CSVs regenerate byte-identically, except that `cvxif_delay.S` gained
+three cases on 2026-12-04 (`lat_sel` 5/6/7, Phase-2 plan decision 5). That run replaced
+`delay_events.csv` and `delay_latency.csv`, the earlier jobs' latencies unchanged.
 
 **Re-verified 2026-11-12** on the current machine (Ubuntu 24.04, toolchain at
 `/home/user/cva6toolchain`, freshly built Verilator 5.008 and Spike): 332 unit checks, all five
@@ -48,6 +50,7 @@ the baseline (step 0) for Phase 2.
 | Op | lat | configured | measured `engine_lat` |
 |---|---|---|---|
 | `cus_delay` | 0 / 1 / 2 / 3 / 4 | 1 / 2 / 4 / 8 / 16 | **1 / 2 / 4 / 8 / 16** |
+| `cus_delay` (undocumented, added 2026-12-04) | 5 / 6 / 7 | 32 / 1 / 1 (6-bit stage counter wraps) | **32 / 1 / 1** |
 | `cus_cdfg_demo` | 0 / 1 / 2 / 3 | 3 / 6 / 12 / 24 | **3 / 6 / 12 / 24** |
 
 ### 1.3 Overlap / distance-to-consumer sweep (§11.2 / §11.4)

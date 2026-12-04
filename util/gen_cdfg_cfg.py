@@ -99,11 +99,21 @@ _BINOPS = {
     ast.RShift: lambda a, b: a >> b,
 }
 _UNOPS = {ast.USub: lambda a: -a, ast.Invert: lambda a: ~a}
+_CMPOPS = {
+    ast.Lt: lambda a, b: a < b, ast.LtE: lambda a, b: a <= b,
+    ast.Gt: lambda a, b: a > b, ast.GtE: lambda a, b: a >= b,
+    ast.Eq: lambda a, b: a == b, ast.NotEq: lambda a, b: a != b,
+}
 
 
 def expr_names(where, text):
-    """Parse an expression and return the names it uses. Only integer
-    arithmetic (+ - * & | ^ << >> unary - ~) on names and constants is allowed."""
+    """Parse an expression and return the names it uses.
+
+    Allowed: integer constants, names, + - * & | ^ << >>, unary - ~, and the
+    conditional `x if a <cmp> b else y` whose condition is exactly one
+    comparison (< <= > >= == !=). A comparison is not allowed anywhere else, so
+    every expression has an integer value and maps directly onto C and
+    SystemVerilog (`cond ? x : y`)."""
     if not isinstance(text, str) or not text.strip():
         raise CfgError(f"{where}: expected a non-empty expression string")
     try:
@@ -111,8 +121,11 @@ def expr_names(where, text):
     except SyntaxError as exc:
         raise CfgError(f"{where}: cannot parse {text!r}: {exc.msg}") from None
     names = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Name):
+
+    def check(node):
+        if isinstance(node, ast.Expression):
+            check(node.body)
+        elif isinstance(node, ast.Name):
             names.add(node.id)
         elif isinstance(node, ast.Constant):
             if isinstance(node.value, bool) or not isinstance(node.value, int):
@@ -120,17 +133,35 @@ def expr_names(where, text):
         elif isinstance(node, ast.BinOp):
             if type(node.op) not in _BINOPS:
                 raise CfgError(f"{where}: operator not allowed in {text!r}")
+            check(node.left)
+            check(node.right)
         elif isinstance(node, ast.UnaryOp):
             if type(node.op) not in _UNOPS:
                 raise CfgError(f"{where}: operator not allowed in {text!r}")
-        elif not isinstance(node, (ast.Expression, ast.Load, ast.operator, ast.unaryop)):
+            check(node.operand)
+        elif isinstance(node, ast.IfExp):
+            cond = node.test
+            if not (isinstance(cond, ast.Compare) and len(cond.ops) == 1
+                    and type(cond.ops[0]) in _CMPOPS):
+                raise CfgError(f"{where}: the condition of a conditional must be one comparison"
+                               f" (< <= > >= == !=) in {text!r}")
+            check(cond.left)
+            check(cond.comparators[0])
+            check(node.body)
+            check(node.orelse)
+        elif isinstance(node, ast.Compare):
+            raise CfgError(f"{where}: a comparison is only allowed as the condition of"
+                           f" 'x if a < b else y' in {text!r}")
+        else:
             raise CfgError(f"{where}: {type(node).__name__} is not allowed in {text!r}")
+
+    check(tree)
     return names
 
 
 def eval_expr(text, env, xlen=None):
     """Evaluate a validated expression. With xlen, every intermediate value is
-    reduced modulo 2**xlen (register arithmetic)."""
+    reduced modulo 2**xlen (register arithmetic), so comparisons are unsigned."""
     wrap = (lambda v: v & ((1 << xlen) - 1)) if xlen else (lambda v: v)
 
     def ev(node):
@@ -142,6 +173,10 @@ def eval_expr(text, env, xlen=None):
             return wrap(env[node.id])
         if isinstance(node, ast.UnaryOp):
             return wrap(_UNOPS[type(node.op)](ev(node.operand)))
+        if isinstance(node, ast.IfExp):
+            cond = node.test   # one comparison, enforced by expr_names()
+            taken = _CMPOPS[type(cond.ops[0])](ev(cond.left), ev(cond.comparators[0]))
+            return ev(node.body) if taken else ev(node.orelse)
         lhs, rhs = ev(node.left), ev(node.right)
         if isinstance(node.op, (ast.LShift, ast.RShift)) and rhs > 64:
             raise CfgError(f"shift by {rhs} in {text!r}")

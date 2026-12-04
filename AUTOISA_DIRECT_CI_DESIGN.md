@@ -25,7 +25,7 @@ The two Phase-1 operations (tutorial §10, Task 1):
 
 | Instruction | Encoding | Function | Latency |
 |---|---|---|---|
-| `cus_delay rd, rs1, lat` | CUSTOM-3, funct3=`0x2` | `rd = rs1` (pure latency probe) | `1<<lat`, lat 0..4 → 1,2,4,8,16 cyc |
+| `cus_delay rd, rs1, lat` | CUSTOM-3, funct3=`0x2` | `rd = rs1` (pure latency probe) | `1<<lat`, lat 0..4 → 1,2,4,8,16 cyc (also accepted: 5 → 32; 6, 7 → 1, see §4) |
 | `cus_cdfg_demo rd, rs1, rs2, rs3, lat` | MADD (R4), funct3=`0x2` | `rd = ((rs1*rs2)+rs3) ^ (rs1+rs3)` | 3 stages × `1<<lat`, lat 0..3 → 1,2,4,8/stage |
 
 `cus_cdfg_demo` is a small CDFG with **two parallel paths** (`rs1*rs2` and
@@ -124,7 +124,10 @@ P_IDLE ──start──► P_RUN1 ──cnt──► {DELAY: done, rd=rs1}
 | 2 | `P_RUN2` | `n_addA = n_mul + rs3` |
 | 3 | `P_RUN3` | `rd = n_addA ^ n_addB` |
 
-Each stage counts down `cnt = 1<<lat_sel` cycles. `done` is raised in the last compute
+Each stage counts down `cnt = 1<<lat_sel` cycles. `cnt` is 6 bits wide, so for
+`lat_sel` 6 and 7 the count truncates to 0 and the stage ends in its first cycle (one
+cycle in total for `cus_delay`). This is the intended, tested behaviour (Phase-2 plan,
+decision 5). `done` is raised in the last compute
 cycle and held until the engine acknowledges it, which it does in that same cycle (the
 result buffer is always free then), so the latencies are those of Phase 1. A kill of the
 running job (`eng_kill`) aborts the provider immediately and discards the compute.

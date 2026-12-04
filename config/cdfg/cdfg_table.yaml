@@ -46,7 +46,12 @@
 #   reference     value written to rd, as an expression over operand and
 #                 parameter names; arithmetic is modulo 2^XLEN.
 #   latency       engine cycles from dispatch to done, as an expression (may use
-#                 operands for data-dependent latency).
+#                 operands for data-dependent latency). It describes the
+#                 provider's timing for every value in `values`; it does not
+#                 set it (the provider RTL does).
+#                 Expressions: integer constants, names, + - * & | ^ << >>,
+#                 unary - ~, and `x if a <cmp> b else y` with exactly one
+#                 comparison (< <= > >= == !=) as its condition.
 #   legacy_alias  optional Phase-1 encoding that keeps decoding to this CDFG so
 #                 the Phase-1 tests stay bit-exact. instr/mask as 32-bit strings.
 # ---------------------------------------------------------------------------
@@ -65,14 +70,22 @@ cdfgs:
     name: delay
     mnemonic: cus_delay
     provider: cdfg_prov_delay
-    description: Pure latency probe, rd = rs1 after (1 << lat_sel) engine cycles.
+    description: >-
+      Pure latency probe, rd = rs1 after (1 << lat_sel) engine cycles; lat_sel 6
+      and 7 take one cycle.
     operands:
       - {reg: rs1, name: a}
     params:
-      - {name: lat_sel, width: 3, values: [0, 1, 2, 3, 4]}
+      # 0..4 are the documented settings (1, 2, 4, 8, 16 cycles). 5..7 are
+      # accepted too and listed so that they are tested.
+      - {name: lat_sel, width: 3, values: [0, 1, 2, 3, 4, 5, 6, 7]}
     result: {writeback: true, status_width: 0}
     reference: "a"
-    latency: "1 << lat_sel"
+    # The provider counts (1 << lat_sel) in a 6-bit counter: 1 << 6 and 1 << 7
+    # truncate to 0, and a job whose count starts at 0 is done in its first
+    # cycle. Kept as Phase-1 behaviour (decision 5 in
+    # AUTOISA_DIRECT_CI_PHASE2_PLAN.md, section 7).
+    latency: "1 << lat_sel if lat_sel <= 5 else 1"
     legacy_alias:
       # cus_delay rd, rs1, lat : CUSTOM-3, funct3=010, funct7 = 0000:lat_sel
       instr: "00000_00_00000_00000_0_10_00000_1111011"

@@ -53,9 +53,10 @@ package cdfg_cfg_pkg;
   localparam cdfg_cfg_t CdfgCfg[NbCdfg] = '{
       '{
           // [0] cus_delay -> cdfg_prov_delay
-          //   Pure latency probe, rd = rs1 after (1 << lat_sel) engine cycles.
+          //   Pure latency probe, rd = rs1 after (1 << lat_sel) engine cycles; lat_sel 6 and 7
+          //   take one cycle.
           //   rd      = a
-          //   latency = 1 << lat_sel
+          //   latency = 1 << lat_sel if lat_sel <= 5 else 1
           //   .insn r NMADD, 0x1, lat_sel, rd, rs1, x0
           id: 3'd1,
           instr: 32'b00000_00_00000_00000_0_01_00000_1001111,
