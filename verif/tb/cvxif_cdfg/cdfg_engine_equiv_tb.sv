@@ -11,7 +11,8 @@
 //
 // cdfg_provider_checker watches the new engine <-> provider boundary, so an
 // engine that breaks the provider contract fails with CONTRACT VIOLATION even
-// if the outputs happen to agree.
+// if the outputs happen to agree. A second checker is bound to every
+// cdfg_prov_delay instance inside it.
 //
 // Stimulus is random and deliberately harsher than the real core (which never
 // kills and never applies result backpressure): commit or kill at any time and
@@ -102,6 +103,18 @@ module cdfg_engine_equiv_tb;
       .start_i(dut.prov_start), .abort_i(dut.prov_abort), .ack_i(dut.prov_ack),
       .idle_i(dut.prov_idle), .done_i(dut.prov_done),
       .result_i(dut.prov_result), .status_i(dut.prov_status)
+  );
+
+  // Provider contract on every inner provider as well: an ack or abort that the
+  // selection logic sends to the wrong provider is invisible at the boundary
+  // above, but breaks the contract of the provider that receives it. bind
+  // follows the module wherever it is instantiated.
+  bind cdfg_prov_delay cdfg_provider_checker #(
+      .XLEN(XLEN), .STATUS_W(STATUS_W), .NAME("cdfg_prov_delay")
+  ) i_contract_chk (
+      .clk_i(clk_i), .rst_ni(rst_ni),
+      .start_i(start_i), .abort_i(abort_i), .ack_i(ack_i),
+      .idle_i(idle_o), .done_i(done_o), .result_i(result_o), .status_i(status_o)
   );
 
   // ---- bookkeeping of live jobs (indexed by {hartid, id}) ---------------------

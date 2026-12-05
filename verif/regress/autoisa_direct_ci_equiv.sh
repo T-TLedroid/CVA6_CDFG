@@ -9,11 +9,12 @@
 #   * every output of the two engines is identical in every cycle;
 #   * their event traces (ACCEPT / DISPAT / DONE / RESULT, with cycle numbers and
 #     engine_lat) are identical;
-#   * the provider contract holds on the new engine <-> provider boundary;
+#   * the provider contract holds on the new engine <-> provider boundary and
+#     on every inner provider (cdfg_prov_delay, bound by the testbench);
 #   * coverage floors prove kills, commits and backpressure hit every job state.
 #
-# With --mutations (about 25 extra seconds; the regression command passes it) it
-# also proves the check has teeth: seven deliberately broken engines / providers
+# With --mutations (about 30 extra seconds; the regression command passes it) it
+# also proves the check has teeth: nine deliberately broken engines / providers
 # must each be rejected in the expected way.
 #
 # Exit status 0 only if everything behaves as described.
@@ -34,18 +35,22 @@ PY="${PYTHON:-python3}"
 
 OBJDIR="${CDFG_EQUIV_OBJDIR:-$REPO/tools/cdfg_equiv_obj}"
 TBDIR="$REPO/verif/tb/cvxif_cdfg"
-ENGINE="$REPO/core/cvxif_example/cdfg_engine.sv"
-PROVIDER="$REPO/core/cvxif_example/cdfg_prov_legacy.sv"
+# The RTL under test: the engine and its providers. A mutation edits a copy of
+# one of these files, named by its basename.
+RTL=("$REPO/core/cvxif_example/cdfg_prov_delay.sv"
+     "$REPO/core/cvxif_example/cdfg_prov_legacy.sv"
+     "$REPO/core/cvxif_example/cdfg_engine.sv")
 
-# build <engine.sv> <provider.sv> <objdir>
+# build <objdir> <rtl.sv>...
 build() {
-  rm -rf "$3"
-  "$VL" --binary --timing -j 4 -Mdir "$3" --top-module cdfg_engine_equiv_tb \
-      "$REPO/core/cvxif_example/include/cvxif_instr_pkg.sv" "$2" "$1" \
+  local obj="$1"; shift
+  rm -rf "$obj"
+  "$VL" --binary --timing -j 4 -Mdir "$obj" --top-module cdfg_engine_equiv_tb \
+      "$REPO/core/cvxif_example/include/cvxif_instr_pkg.sv" "$@" \
       "$TBDIR/cdfg_engine_phase1_ref.sv" "$TBDIR/cdfg_provider_checker.sv" \
       "$TBDIR/cdfg_engine_equiv_tb.sv" +define+CDFG_EVENT_TRACE \
       -Wno-UNUSED -Wno-WIDTH -Wno-DECLFILENAME -Wno-TIMESCALEMOD -Wno-UNOPTFLAT -Wno-LATCH \
-      -Wno-fatal -CFLAGS -O1 > "$3.build.log" 2>&1 < /dev/null
+      -Wno-fatal -CFLAGS -O1 > "$obj.build.log" 2>&1 < /dev/null
 }
 
 # run_seed <objdir> <seed> : sets VERDICT to PASS, or to the reason of failure
@@ -73,7 +78,7 @@ run_seed() {
 
 echo "=== AutoISA Direct-CI engine equivalence (refactored vs frozen Phase-1) ==="
 rc=0
-if ! build "$ENGINE" "$PROVIDER" "$OBJDIR"; then
+if ! build "$OBJDIR" "${RTL[@]}"; then
   echo "FAILED: build (see $OBJDIR.build.log)"; tail -15 "$OBJDIR.build.log"; exit 1
 fi
 for s in $SEEDS; do
@@ -92,7 +97,8 @@ if [ $MUTATIONS -eq 1 ]; then
   # name | file | expected verdict | old text | new text
   while IFS='|' read -r name file want old new; do
     [ -n "$name" ] || continue
-    cp "$ENGINE" "$MUTDIR/cdfg_engine.sv"; cp "$PROVIDER" "$MUTDIR/cdfg_prov_legacy.sv"
+    MUT_RTL=()
+    for f in "${RTL[@]}"; do cp "$f" "$MUTDIR/"; MUT_RTL+=("$MUTDIR/$(basename "$f")"); done
     if ! "$PY" - "$MUTDIR/$file" "$old" "$new" <<'EOF'
 import sys
 path, old, new = sys.argv[1:4]
@@ -101,16 +107,16 @@ if text.count(old) != 1:
     sys.exit(f"mutation text occurs {text.count(old)} times in {path}: {old!r}")
 open(path, "w").write(text.replace(old, new))
 EOF
-    then printf "  mutation %-14s could not be applied  FAILED\n" "$name"; rc=1; continue; fi
-    if ! build "$MUTDIR/cdfg_engine.sv" "$MUTDIR/cdfg_prov_legacy.sv" "$MUTDIR/obj"; then
-      printf "  mutation %-14s does not build  FAILED\n" "$name"; rc=1; continue
+    then printf "  mutation %-15s could not be applied  FAILED\n" "$name"; rc=1; continue; fi
+    if ! build "$MUTDIR/obj" "${MUT_RTL[@]}"; then
+      printf "  mutation %-15s does not build  FAILED\n" "$name"; rc=1; continue
     fi
     VERDICT="PASS"
     for s in $SEEDS; do run_seed "$MUTDIR/obj" "$s" || break; done
     if [ "$VERDICT" = "$want" ]; then
-      printf "  mutation %-14s rejected: %s  ok\n" "$name" "$want"
+      printf "  mutation %-15s rejected: %s  ok\n" "$name" "$want"
     else
-      printf "  mutation %-14s expected %s, got %s  FAILED\n" "$name" "$want" "$VERDICT"; rc=1
+      printf "  mutation %-15s expected %s, got %s  FAILED\n" "$name" "$want" "$VERDICT"; rc=1
     fi
   done <<'MUTATIONS'
 abort_stale|cdfg_engine.sv|CONTRACT VIOLATION C2|assign prov_abort = eng_kill;|assign prov_abort = commit_valid_i && commit_i.commit_kill && (eng_q.hartid == commit_i.hartid) && (eng_q.id == commit_i.id);
@@ -118,7 +124,9 @@ kill_race|cdfg_engine.sv|CONTRACT VIOLATION C2|eng_q.valid && prov_done && !eng_
 dispatch_busy|cdfg_engine.sv|CONTRACT VIOLATION C1|eng_take_run  = !eng_q.valid && q0_v && bbuf_free && !q0_cu.killed;|eng_take_run  = q0_v && bbuf_free && !q0_cu.killed;
 commit_carry|cdfg_engine.sv|EQUIV MISMATCH|rbuf_d.commit_seen = eng_d.commit_seen;|rbuf_d.commit_seen = eng_q.commit_seen;
 operand_swap|cdfg_engine.sv|EQUIV MISMATCH|{q0_q.op_c, q0_q.op_b, q0_q.op_a}|{q0_q.op_c, q0_q.op_a, q0_q.op_b}
-late_done|cdfg_prov_legacy.sv|EQUIV MISMATCH|assign stage_done = (cnt_q <= 6'd1);|assign stage_done = (cnt_q == 6'd0);
+late_done_delay|cdfg_prov_delay.sv|EQUIV MISMATCH|assign stage_done = (cnt_q <= 6'd1);|assign stage_done = (cnt_q == 6'd0);
+late_done_demo|cdfg_prov_legacy.sv|EQUIV MISMATCH|assign stage_done = (cnt_q <= 6'd1);|assign stage_done = (cnt_q == 6'd0);
+ack_broadcast|cdfg_prov_legacy.sv|CONTRACT VIOLATION C3|assign d_ack   = ack_i   && !d_idle;|assign d_ack   = ack_i;
 trace_done|cdfg_engine.sv|TRACE MISMATCH|assign trace_done = eng_q.valid && prov_done && !eng_kill && !done_traced_q;|assign trace_done = eng_q.valid && prov_done && !done_traced_q;
 MUTATIONS
 fi

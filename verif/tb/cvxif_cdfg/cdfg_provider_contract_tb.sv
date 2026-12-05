@@ -9,6 +9,7 @@
 // +DUT selects the provider (one build serves all):
 //   ref     verif/tb/cvxif_cdfg/cdfg_prov_ref.sv      (default; template provider)
 //   legacy  core/cvxif_example/cdfg_prov_legacy.sv    (Phase-1 delay + demo)
+//   delay   core/cvxif_example/cdfg_prov_delay.sv     (cus_delay)
 // The late-ack and abort-while-done cases matter for the real providers: the
 // engine always acks in the first done cycle, so they are reachable only here.
 // A new provider needs an instance, an entry in the output mux and its
@@ -41,14 +42,17 @@ module cdfg_provider_contract_tb;
   always #5 clk = ~clk;
 
   int unsigned VIOL = 0;
-  string       DUT  = "ref";      // +DUT=ref | legacy : provider under test
-  logic        sel_legacy;
+  string       DUT  = "ref";      // +DUT=ref | legacy | delay : provider under test
+  typedef enum int unsigned {D_REF, D_LEGACY, D_DELAY} dut_e;
+  dut_e        sel = D_REF;
   initial begin
     void'($value$plusargs("VIOL=%d", VIOL));
     void'($value$plusargs("NCYC=%d", NCYC));
     void'($value$plusargs("DUT=%s", DUT));
-    if (DUT != "ref" && DUT != "legacy") $fatal(1, "unknown +DUT=%s", DUT);
-    sel_legacy = (DUT == "legacy");
+    if      (DUT == "ref")    sel = D_REF;
+    else if (DUT == "legacy") sel = D_LEGACY;
+    else if (DUT == "delay")  sel = D_DELAY;
+    else $fatal(1, "unknown +DUT=%s", DUT);
   end
 
   // ---- engine-side drive (changes on negedge, sampled on posedge) ----------
@@ -60,50 +64,64 @@ module cdfg_provider_contract_tb;
   logic                 idle, done, status;
   logic [XLEN-1:0]      result;
 
-  // Both providers are built; +DUT selects which one is driven and observed.
+  // All providers are built; +DUT selects which one is driven and observed.
   logic                 r_idle, r_done, r_status, l_idle, l_done, l_status;
-  logic [XLEN-1:0]      r_result, l_result;
+  logic                 d_idle, d_done, d_status;
+  logic [XLEN-1:0]      r_result, l_result, d_result;
+  logic                 is_ref, is_legacy, is_delay;
+  assign is_ref    = (sel == D_REF);
+  assign is_legacy = (sel == D_LEGACY);
+  assign is_delay  = (sel == D_DELAY);
 
   cdfg_prov_ref #(.XLEN(XLEN)) dut_ref (
     .clk_i(clk), .rst_ni(rst_n),
-    .start_i(start && !sel_legacy), .abort_i(abort && !sel_legacy), .ack_i(ack && !sel_legacy),
+    .start_i(start && is_ref), .abort_i(abort && is_ref), .ack_i(ack && is_ref),
     .operands_i(operands), .params_i(params),
     .idle_o(r_idle), .done_o(r_done), .result_o(r_result), .status_o(r_status)
   );
 
   cdfg_prov_legacy #(.XLEN(XLEN)) dut_legacy (
     .clk_i(clk), .rst_ni(rst_n),
-    .start_i(start && sel_legacy), .abort_i(abort && sel_legacy), .ack_i(ack && sel_legacy),
+    .start_i(start && is_legacy), .abort_i(abort && is_legacy), .ack_i(ack && is_legacy),
     .opcode_i(opcode), .operands_i(operands), .params_i(params),
     .idle_o(l_idle), .done_o(l_done), .result_o(l_result), .status_o(l_status)
   );
 
-  assign idle   = sel_legacy ? l_idle   : r_idle;
-  assign done   = sel_legacy ? l_done   : r_done;
-  assign result = sel_legacy ? l_result : r_result;
-  assign status = sel_legacy ? l_status : r_status;
+  cdfg_prov_delay #(.XLEN(XLEN)) dut_delay (
+    .clk_i(clk), .rst_ni(rst_n),
+    .start_i(start && is_delay), .abort_i(abort && is_delay), .ack_i(ack && is_delay),
+    .operands_i(operands), .params_i(params),
+    .idle_o(d_idle), .done_o(d_done), .result_o(d_result), .status_o(d_status)
+  );
+
+  assign idle   = is_delay ? d_idle   : is_legacy ? l_idle   : r_idle;
+  assign done   = is_delay ? d_done   : is_legacy ? l_done   : r_done;
+  assign result = is_delay ? d_result : is_legacy ? l_result : r_result;
+  assign status = is_delay ? d_status : is_legacy ? l_status : r_status;
 
   // ---- reference models: expected latency, result and status of a job ------
   // cdfg_prov_ref     : see the header of cdfg_prov_ref.sv.
   // cdfg_prov_legacy  : Phase-1 semantics (AUTOISA_DIRECT_CI_DESIGN.md). One stage
   //   lasts (1 << lat_sel) cycles, held in a 6-bit counter, so lat_sel 6 and 7
-  //   wrap to 0 and take one cycle. DELAY is one stage and returns rs1;
-  //   CDFG_DEMO is three stages and returns ((rs1*rs2)+rs3) ^ (rs1+rs3).
+  //   wrap to 0 and take one cycle (decision 5). DELAY is one stage and returns
+  //   rs1; CDFG_DEMO is three stages and returns ((rs1*rs2)+rs3) ^ (rs1+rs3).
+  // cdfg_prov_delay   : the DELAY half of cdfg_prov_legacy, without opcode_i.
   function automatic int unsigned model_latency();
     logic [5:0]  per;
     int unsigned stage;
-    if (!sel_legacy) return int'(operands[0][3:0]) + 1;
+    if (is_ref) return int'(operands[0][3:0]) + 1;
     per   = 6'd1 << params[2:0];
     stage = (per == 6'd0) ? 1 : int'(per);
-    return (opcode == cvxif_instr_pkg::DELAY) ? stage : 3 * stage;
+    if (is_delay || opcode == cvxif_instr_pkg::DELAY) return stage;
+    return 3 * stage;
   endfunction
   function automatic logic [XLEN-1:0] model_result();
-    if (!sel_legacy) return params[0] ? (operands[0] + operands[1]) : (operands[0] ^ operands[1]);
-    if (opcode == cvxif_instr_pkg::DELAY) return operands[0];
+    if (is_ref) return params[0] ? (operands[0] + operands[1]) : (operands[0] ^ operands[1]);
+    if (is_delay || opcode == cvxif_instr_pkg::DELAY) return operands[0];
     return ((operands[0] * operands[1]) + operands[2]) ^ (operands[0] + operands[2]);
   endfunction
   function automatic logic model_status();
-    return sel_legacy ? 1'b0 : ^model_result();
+    return is_ref ? ^model_result() : 1'b0;
   endfunction
 
   // ---- mutation layer: what the checker is shown --------------------------

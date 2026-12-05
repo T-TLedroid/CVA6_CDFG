@@ -80,6 +80,18 @@ module cdfg_tb (
       .result_i(dut.prov_result), .status_i(dut.prov_status)
   );
 
+  // Provider contract on every inner provider as well: an ack or abort that the
+  // selection logic sends to the wrong provider is invisible at the boundary
+  // above, but breaks the contract of the provider that receives it. bind
+  // follows the module wherever it is instantiated.
+  bind cdfg_prov_delay cdfg_provider_checker #(
+      .XLEN(XLEN), .STATUS_W(STATUS_W), .NAME("cdfg_prov_delay")
+  ) i_contract_chk (
+      .clk_i(clk_i), .rst_ni(rst_ni),
+      .start_i(start_i), .abort_i(abort_i), .ack_i(ack_i),
+      .idle_i(idle_o), .done_i(done_o), .result_i(result_o), .status_i(status_o)
+  );
+
   // ---- result monitor + expected-value storage ----
   // seen[jid]==1 once a result for jid has transferred (result_valid && result_ready).
   id_t         next_id;

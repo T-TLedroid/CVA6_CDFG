@@ -1,6 +1,7 @@
 # Minimal fileset for the cdfg_engine unit testbench.
 # Paths are relative to the repo root (run.sh cds there).
 core/cvxif_example/include/cvxif_instr_pkg.sv
+core/cvxif_example/cdfg_prov_delay.sv
 core/cvxif_example/cdfg_prov_legacy.sv
 core/cvxif_example/cdfg_engine.sv
 verif/tb/cvxif_cdfg/cdfg_provider_checker.sv
