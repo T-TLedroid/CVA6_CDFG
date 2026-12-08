@@ -10,6 +10,7 @@
 //   ref     verif/tb/cvxif_cdfg/cdfg_prov_ref.sv      (default; template provider)
 //   legacy  core/cvxif_example/cdfg_prov_legacy.sv    (Phase-1 delay + demo)
 //   delay   core/cvxif_example/cdfg_prov_delay.sv     (cus_delay)
+//   demo    core/cvxif_example/cdfg_prov_demo.sv      (cus_cdfg_demo)
 // The late-ack and abort-while-done cases matter for the real providers: the
 // engine always acks in the first done cycle, so they are reachable only here.
 // A new provider needs an instance, an entry in the output mux and its
@@ -42,8 +43,8 @@ module cdfg_provider_contract_tb;
   always #5 clk = ~clk;
 
   int unsigned VIOL = 0;
-  string       DUT  = "ref";      // +DUT=ref | legacy | delay : provider under test
-  typedef enum int unsigned {D_REF, D_LEGACY, D_DELAY} dut_e;
+  string       DUT  = "ref";      // +DUT=ref | legacy | delay | demo : provider under test
+  typedef enum int unsigned {D_REF, D_LEGACY, D_DELAY, D_DEMO} dut_e;
   dut_e        sel = D_REF;
   initial begin
     void'($value$plusargs("VIOL=%d", VIOL));
@@ -52,6 +53,7 @@ module cdfg_provider_contract_tb;
     if      (DUT == "ref")    sel = D_REF;
     else if (DUT == "legacy") sel = D_LEGACY;
     else if (DUT == "delay")  sel = D_DELAY;
+    else if (DUT == "demo")   sel = D_DEMO;
     else $fatal(1, "unknown +DUT=%s", DUT);
   end
 
@@ -66,12 +68,13 @@ module cdfg_provider_contract_tb;
 
   // All providers are built; +DUT selects which one is driven and observed.
   logic                 r_idle, r_done, r_status, l_idle, l_done, l_status;
-  logic                 d_idle, d_done, d_status;
-  logic [XLEN-1:0]      r_result, l_result, d_result;
-  logic                 is_ref, is_legacy, is_delay;
+  logic                 d_idle, d_done, d_status, m_idle, m_done, m_status;
+  logic [XLEN-1:0]      r_result, l_result, d_result, m_result;
+  logic                 is_ref, is_legacy, is_delay, is_demo;
   assign is_ref    = (sel == D_REF);
   assign is_legacy = (sel == D_LEGACY);
   assign is_delay  = (sel == D_DELAY);
+  assign is_demo   = (sel == D_DEMO);
 
   cdfg_prov_ref #(.XLEN(XLEN)) dut_ref (
     .clk_i(clk), .rst_ni(rst_n),
@@ -94,10 +97,17 @@ module cdfg_provider_contract_tb;
     .idle_o(d_idle), .done_o(d_done), .result_o(d_result), .status_o(d_status)
   );
 
-  assign idle   = is_delay ? d_idle   : is_legacy ? l_idle   : r_idle;
-  assign done   = is_delay ? d_done   : is_legacy ? l_done   : r_done;
-  assign result = is_delay ? d_result : is_legacy ? l_result : r_result;
-  assign status = is_delay ? d_status : is_legacy ? l_status : r_status;
+  cdfg_prov_demo #(.XLEN(XLEN)) dut_demo (
+    .clk_i(clk), .rst_ni(rst_n),
+    .start_i(start && is_demo), .abort_i(abort && is_demo), .ack_i(ack && is_demo),
+    .operands_i(operands), .params_i(params),
+    .idle_o(m_idle), .done_o(m_done), .result_o(m_result), .status_o(m_status)
+  );
+
+  assign idle   = is_demo ? m_idle   : is_delay ? d_idle   : is_legacy ? l_idle   : r_idle;
+  assign done   = is_demo ? m_done   : is_delay ? d_done   : is_legacy ? l_done   : r_done;
+  assign result = is_demo ? m_result : is_delay ? d_result : is_legacy ? l_result : r_result;
+  assign status = is_demo ? m_status : is_delay ? d_status : is_legacy ? l_status : r_status;
 
   // ---- reference models: expected latency, result and status of a job ------
   // cdfg_prov_ref     : see the header of cdfg_prov_ref.sv.
@@ -105,19 +115,24 @@ module cdfg_provider_contract_tb;
   //   lasts (1 << lat_sel) cycles, held in a 6-bit counter, so lat_sel 6 and 7
   //   wrap to 0 and take one cycle (decision 5). DELAY is one stage and returns
   //   rs1; CDFG_DEMO is three stages and returns ((rs1*rs2)+rs3) ^ (rs1+rs3).
-  // cdfg_prov_delay   : the DELAY half of cdfg_prov_legacy, without opcode_i.
+  // cdfg_prov_delay   : the DELAY operation of cdfg_prov_legacy, without opcode_i.
+  // cdfg_prov_demo    : the CDFG_DEMO operation of cdfg_prov_legacy, without opcode_i.
   function automatic int unsigned model_latency();
     logic [5:0]  per;
     int unsigned stage;
     if (is_ref) return int'(operands[0][3:0]) + 1;
     per   = 6'd1 << params[2:0];
     stage = (per == 6'd0) ? 1 : int'(per);
-    if (is_delay || opcode == cvxif_instr_pkg::DELAY) return stage;
+    if (is_delay || (is_legacy && opcode == cvxif_instr_pkg::DELAY)) return stage;
     return 3 * stage;
+  endfunction
+  // Shortest latency the provider can have: its coverage floor counts jobs there.
+  function automatic int unsigned min_latency();
+    return is_demo ? 3 : 1;
   endfunction
   function automatic logic [XLEN-1:0] model_result();
     if (is_ref) return params[0] ? (operands[0] + operands[1]) : (operands[0] ^ operands[1]);
-    if (is_delay || opcode == cvxif_instr_pkg::DELAY) return operands[0];
+    if (is_delay || (is_legacy && opcode == cvxif_instr_pkg::DELAY)) return operands[0];
     return ((operands[0] * operands[1]) + operands[2]) ^ (operands[0] + operands[2]);
   endfunction
   function automatic logic model_status();
@@ -204,7 +219,7 @@ module cdfg_provider_contract_tb;
 
   int unsigned sb_cyc;
   int unsigned n_start, n_ack, n_abort_run, n_abort_held, n_abort_idle;
-  int unsigned n_late_ack, n_lat1, n_lat16, n_hold_max;
+  int unsigned n_late_ack, n_latmin, n_lat16, n_hold_max;
 
   function automatic void sb_fail(input string msg);
     $fatal(1, "SCOREBOARD FAIL cyc=%0d: %s", sb_cyc, msg);
@@ -215,7 +230,7 @@ module cdfg_provider_contract_tb;
       sb_cyc = 0;
       job_act = 0; seen_done = 0;
       n_start = 0; n_ack = 0; n_abort_run = 0; n_abort_held = 0; n_abort_idle = 0;
-      n_late_ack = 0; n_lat1 = 0; n_lat16 = 0; n_hold_max = 0;
+      n_late_ack = 0; n_latmin = 0; n_lat16 = 0; n_hold_max = 0;
     end else begin
       sb_cyc = sb_cyc + 1;
 
@@ -231,7 +246,7 @@ module cdfg_provider_contract_tb;
             seen_done = 1;
             if (sb_cyc - start_cyc != exp_lat)
               sb_fail($sformatf("latency %0d, expected %0d", sb_cyc - start_cyc, exp_lat));
-            if (exp_lat == 1)  n_lat1++;
+            if (exp_lat == min_latency()) n_latmin++;
             if (exp_lat >= 16) n_lat16++;
           end
           if (result !== exp_res || status !== exp_st)
@@ -274,15 +289,15 @@ module cdfg_provider_contract_tb;
 
     // Coverage floor: the legal run must actually have exercised the corners.
     if (n_start < 500 || n_ack < 200 || n_abort_run < 10 || n_abort_held < 10 ||
-        n_abort_idle < 10 || n_late_ack < 50 || n_lat1 < 5 || n_lat16 < 5 ||
+        n_abort_idle < 10 || n_late_ack < 50 || n_latmin < 5 || n_lat16 < 5 ||
         n_hold_max < 4)
-      $fatal(1, "COVERAGE FAIL: start=%0d ack=%0d abort(run/held/idle)=%0d/%0d/%0d late_ack=%0d lat1=%0d lat16=%0d hold_max=%0d",
+      $fatal(1, "COVERAGE FAIL: start=%0d ack=%0d abort(run/held/idle)=%0d/%0d/%0d late_ack=%0d latmin=%0d lat16=%0d hold_max=%0d",
              n_start, n_ack, n_abort_run, n_abort_held, n_abort_idle,
-             n_late_ack, n_lat1, n_lat16, n_hold_max);
+             n_late_ack, n_latmin, n_lat16, n_hold_max);
 
-    $display("[provider_contract] cdfg_prov_%s: start=%0d ack=%0d abort(run/held/idle)=%0d/%0d/%0d late_ack=%0d lat1=%0d lat16+=%0d hold_max=%0d",
+    $display("[provider_contract] cdfg_prov_%s: start=%0d ack=%0d abort(run/held/idle)=%0d/%0d/%0d late_ack=%0d latmin=%0d lat16+=%0d hold_max=%0d",
              DUT, n_start, n_ack, n_abort_run, n_abort_held, n_abort_idle,
-             n_late_ack, n_lat1, n_lat16, n_hold_max);
+             n_late_ack, n_latmin, n_lat16, n_hold_max);
     $display("[provider_contract] PASS (cdfg_prov_%s, %0d cycles, rules C1-C6 clean)", DUT, NCYC);
     $finish;
   end

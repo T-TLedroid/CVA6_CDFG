@@ -35,9 +35,9 @@
 // the buffer is free -- for the Phase-1 datapaths that is the same cycle the
 // old in-engine state machine finished, so timing is unchanged.
 //
-// The provider is cdfg_prov_legacy for now: the Phase-1 cus_delay and
-// cus_cdfg_demo datapaths, selected by opcode. One provider per CDFG and a
-// dispatcher replace it in later Phase-2 steps.
+// The provider is cdfg_prov_legacy for now: it selects, by opcode, between
+// cdfg_prov_delay (cus_delay) and cdfg_prov_demo (cus_cdfg_demo). The generated,
+// table-driven dispatcher replaces it in Phase-2 step 6.
 //
 // In the real CVA6 core the CV-X-IF commit transaction is driven at issue time
 // (commit_kill is always 0 there), so a job sees its commit the same cycle it is

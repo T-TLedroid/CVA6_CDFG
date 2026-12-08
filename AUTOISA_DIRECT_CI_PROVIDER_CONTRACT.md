@@ -7,9 +7,8 @@
 > `[3/5]` of `verif/regress/run_autoisa_direct_ci_all.sh`.
 > Status (2026-12-04): the engine drives a provider through this contract (plan step 3, §5).
 > That provider is the transitional `core/cvxif_example/cdfg_prov_legacy.sv`. Since plan
-> step 4 it is a wrapper that selects, by opcode, between `cdfg_prov_delay.sv` (`cus_delay`)
-> and the inline `cus_cdfg_demo` datapath. That datapath becomes `cdfg_prov_demo.sv` in step
-> 5, and step 6 replaces the wrapper with the generated dispatcher.
+> step 5 it only selects, by opcode, between `cdfg_prov_delay.sv` (`cus_delay`) and
+> `cdfg_prov_demo.sv` (`cus_cdfg_demo`); step 6 replaces it with the generated dispatcher.
 
 A **provider** is the RTL that computes one CDFG. The shared engine owns everything
 else (queue, dispatch, commit/kill, result buffer, tracing, job identity). This
@@ -128,11 +127,11 @@ What the refactor changed and what it preserved:
    (`cdfg_engine_equiv_tb.sv`) both instantiate it on the engine-provider boundary through
    hierarchical references (`dut.prov_start`, ...), so an engine that breaks the contract
    fails as a `CONTRACT VIOLATION` instead of a hang or a silent difference. They also
-   `bind` one to every inner provider module (`cdfg_prov_delay` so far). The selection
+   `bind` one to every inner provider module (`cdfg_prov_delay`, `cdfg_prov_demo`). The selection
    logic in front of the providers can break a provider's contract without anything
    showing at the engine boundary, for example by acking a provider that is idle.
 2. Drive it with a protocol-legal engine model. `cdfg_provider_contract_tb.sv` does this
-   for every provider in one build (`+DUT=ref`, `+DUT=legacy`, `+DUT=delay`): random start / late ack /
+   for every provider in one build (`+DUT=ref`, `+DUT=legacy`, `+DUT=delay`, `+DUT=demo`): random start / late ack /
    abort in every state, scrambled operands, a scoreboard for result and exact latency,
    and a coverage floor. Adding a provider means an instance, an entry in the output mux
    and its reference model (`model_latency()` / `model_result()` / `model_status()`).

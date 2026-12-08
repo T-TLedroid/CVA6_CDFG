@@ -8,9 +8,9 @@
 #                   die with "CONTRACT VIOLATION <expected rule>". A mutation that
 #                   is not caught, or caught by the wrong rule, fails the script.
 #   3. real providers : every provider used by the engine (today:
-#                   cdfg_prov_delay, and cdfg_prov_legacy, which wraps it) under
-#                   the same random driver, checker and a scoreboard of its
-#                   result and exact latency -> must PASS.
+#                   cdfg_prov_delay, cdfg_prov_demo, and cdfg_prov_legacy, which
+#                   selects between them) under the same random driver, checker
+#                   and a scoreboard of its result and exact latency -> must PASS.
 #
 # Builds into $CDFG_PROV_OBJDIR (default tools/cdfg_provider_contract_obj, which
 # is git-ignored). Exit status 0 only if everything behaves as described.
@@ -33,6 +33,7 @@ if ! "$VL" --binary --timing -Mdir "$OBJDIR" --top-module cdfg_provider_contract
      "$REPO/core/cvxif_example/include/cvxif_instr_pkg.sv" \
      "$TBDIR/cdfg_provider_checker.sv" "$TBDIR/cdfg_prov_ref.sv" \
      "$REPO/core/cvxif_example/cdfg_prov_delay.sv" \
+     "$REPO/core/cvxif_example/cdfg_prov_demo.sv" \
      "$REPO/core/cvxif_example/cdfg_prov_legacy.sv" \
      "$TBDIR/cdfg_provider_contract_tb.sv" \
      -Wno-UNUSED -Wno-WIDTH -Wno-DECLFILENAME -Wno-TIMESCALEMOD -Wno-fatal \
@@ -73,6 +74,7 @@ done
 
 echo "--- legal run, providers used by the engine ---"
 legal_run delay 200000
+legal_run demo 200000
 legal_run legacy 200000
 
 if [ $rc -eq 0 ]; then echo "=== provider contract self-test: PASS ==="; else echo "=== provider contract self-test: FAIL ==="; fi

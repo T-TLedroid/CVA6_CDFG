@@ -10,11 +10,12 @@
 #   * their event traces (ACCEPT / DISPAT / DONE / RESULT, with cycle numbers and
 #     engine_lat) are identical;
 #   * the provider contract holds on the new engine <-> provider boundary and
-#     on every inner provider (cdfg_prov_delay, bound by the testbench);
+#     on every inner provider (cdfg_prov_delay, cdfg_prov_demo; bound by the
+#     testbench);
 #   * coverage floors prove kills, commits and backpressure hit every job state.
 #
 # With --mutations (about 30 extra seconds; the regression command passes it) it
-# also proves the check has teeth: nine deliberately broken engines / providers
+# also proves the check has teeth: ten deliberately broken engines / providers
 # must each be rejected in the expected way.
 #
 # Exit status 0 only if everything behaves as described.
@@ -38,6 +39,7 @@ TBDIR="$REPO/verif/tb/cvxif_cdfg"
 # The RTL under test: the engine and its providers. A mutation edits a copy of
 # one of these files, named by its basename.
 RTL=("$REPO/core/cvxif_example/cdfg_prov_delay.sv"
+     "$REPO/core/cvxif_example/cdfg_prov_demo.sv"
      "$REPO/core/cvxif_example/cdfg_prov_legacy.sv"
      "$REPO/core/cvxif_example/cdfg_engine.sv")
 
@@ -125,8 +127,9 @@ dispatch_busy|cdfg_engine.sv|CONTRACT VIOLATION C1|eng_take_run  = !eng_q.valid 
 commit_carry|cdfg_engine.sv|EQUIV MISMATCH|rbuf_d.commit_seen = eng_d.commit_seen;|rbuf_d.commit_seen = eng_q.commit_seen;
 operand_swap|cdfg_engine.sv|EQUIV MISMATCH|{q0_q.op_c, q0_q.op_b, q0_q.op_a}|{q0_q.op_c, q0_q.op_a, q0_q.op_b}
 late_done_delay|cdfg_prov_delay.sv|EQUIV MISMATCH|assign stage_done = (cnt_q <= 6'd1);|assign stage_done = (cnt_q == 6'd0);
-late_done_demo|cdfg_prov_legacy.sv|EQUIV MISMATCH|assign stage_done = (cnt_q <= 6'd1);|assign stage_done = (cnt_q == 6'd0);
-ack_broadcast|cdfg_prov_legacy.sv|CONTRACT VIOLATION C3|assign d_ack   = ack_i   && !d_idle;|assign d_ack   = ack_i;
+late_done_demo|cdfg_prov_demo.sv|EQUIV MISMATCH|assign stage_done = (cnt_q <= 6'd1);|assign stage_done = (cnt_q == 6'd0);
+ack_bcast_delay|cdfg_prov_legacy.sv|CONTRACT VIOLATION C3|assign d_ack   = ack_i   && !d_idle;|assign d_ack   = ack_i;
+ack_bcast_demo|cdfg_prov_legacy.sv|CONTRACT VIOLATION C3|assign m_ack   = ack_i   && !m_idle;|assign m_ack   = ack_i;
 trace_done|cdfg_engine.sv|TRACE MISMATCH|assign trace_done = eng_q.valid && prov_done && !eng_kill && !done_traced_q;|assign trace_done = eng_q.valid && prov_done && !done_traced_q;
 MUTATIONS
 fi

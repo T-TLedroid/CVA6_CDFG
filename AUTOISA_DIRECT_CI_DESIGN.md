@@ -109,11 +109,11 @@ queue head ──start (operands, lat_sel, opcode)──► provider ──done/
                  engine slot: identity only          ▲ abort (kill)   ack (result taken)
 ```
 
-The provider today is `cdfg_prov_legacy.sv`: the two Phase-1 datapaths, moved out of the
-engine unchanged (step 3). Since step 4 it is a wrapper. `cus_delay` runs in
-`cdfg_prov_delay.sv`, and the wrapper picks the datapath by opcode at start, then routes
-`ack`/`abort` to the one holding the job. The flow of both datapaths is still as follows
-(`DELAY` now in its own provider):
+The provider today is `cdfg_prov_legacy.sv`. Step 3 moved the two Phase-1 datapaths into it
+unchanged, and steps 4-5 moved each into its own provider: `cdfg_prov_delay.sv` and
+`cdfg_prov_demo.sv`. What remains in `cdfg_prov_legacy.sv` picks the provider by opcode at
+start and routes `ack`/`abort` to the one holding the job. The flow of the two datapaths is
+unchanged (`DELAY` is the one-stage case, in its own provider):
 
 ```
 P_IDLE ──start──► P_RUN1 ──cnt──► {DELAY: done, rd=rs1}
@@ -208,8 +208,9 @@ only exercisable at module level — the remaining testbench work.
 
 **New**
 - `core/cvxif_example/cdfg_engine.sv` — the Direct-CI substrate (queue + engine slot + result buffer + job state; no datapath since Phase 2 step 3).
-- `core/cvxif_example/cdfg_prov_legacy.sv` — the `cus_cdfg_demo` datapath and the selection between it and `cdfg_prov_delay` (Phase 2 steps 3-4; transitional).
+- `core/cvxif_example/cdfg_prov_legacy.sv` — selection between `cdfg_prov_delay` and `cdfg_prov_demo` by opcode (Phase 2 steps 3-5; transitional).
 - `core/cvxif_example/cdfg_prov_delay.sv` — the `cus_delay` provider (Phase 2 step 4).
+- `core/cvxif_example/cdfg_prov_demo.sv` — the `cus_cdfg_demo` provider (Phase 2 step 5).
 - `verif/tests/custom/cv_xif/cvxif_delay.S`, `cvxif_cdfg_demo.S` — directed self-check tests.
 
 **Modified**
@@ -217,7 +218,7 @@ only exercisable at module level — the remaining testbench work.
 - `core/cvxif_example/instr_decoder.sv` — emits `latency_sel_o`.
 - `core/cvxif_example/cvxif_example_coprocessor.sv` — engine instance, issue routing, result arbiter, commit/backpressure wiring.
 - `core/include/issue_stage.sv`, `core/issue_read_operands.sv`, `core/include/build_config_pkg.sv` — rs3 forwarding fixes.
-- `core/Flist.cva6`, `core/Flist.cva6_gate` — added `cdfg_engine.sv`, `cdfg_prov_delay.sv` and `cdfg_prov_legacy.sv`.
+- `core/Flist.cva6`, `core/Flist.cva6_gate` — added `cdfg_engine.sv`, `cdfg_prov_delay.sv`, `cdfg_prov_demo.sv` and `cdfg_prov_legacy.sv`.
 - `verif/tests/custom/cv_xif/cvxif_macros.h` — `cus_delay` / `cus_cdfg_demo` macros.
 - `verif/tests/testlist_cvxif.yaml` — testlist entries.
 
