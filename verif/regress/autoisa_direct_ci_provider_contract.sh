@@ -31,6 +31,7 @@ echo "[provider_contract] building with $VL"
 rm -rf "$OBJDIR"
 if ! "$VL" --binary --timing -Mdir "$OBJDIR" --top-module cdfg_provider_contract_tb \
      "$REPO/core/cvxif_example/include/cvxif_instr_pkg.sv" \
+     "$REPO/core/cvxif_example/include/cdfg_cfg_pkg.sv" \
      "$TBDIR/cdfg_provider_checker.sv" "$TBDIR/cdfg_prov_ref.sv" \
      "$REPO/core/cvxif_example/cdfg_prov_delay.sv" \
      "$REPO/core/cvxif_example/cdfg_prov_demo.sv" \

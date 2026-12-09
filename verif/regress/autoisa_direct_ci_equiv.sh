@@ -48,7 +48,8 @@ build() {
   local obj="$1"; shift
   rm -rf "$obj"
   "$VL" --binary --timing -j 4 -Mdir "$obj" --top-module cdfg_engine_equiv_tb \
-      "$REPO/core/cvxif_example/include/cvxif_instr_pkg.sv" "$@" \
+      "$REPO/core/cvxif_example/include/cvxif_instr_pkg.sv" \
+      "$REPO/core/cvxif_example/include/cdfg_cfg_pkg.sv" "$@" \
       "$TBDIR/cdfg_engine_phase1_ref.sv" "$TBDIR/cdfg_provider_checker.sv" \
       "$TBDIR/cdfg_engine_equiv_tb.sv" +define+CDFG_EVENT_TRACE \
       -Wno-UNUSED -Wno-WIDTH -Wno-DECLFILENAME -Wno-TIMESCALEMOD -Wno-UNOPTFLAT -Wno-LATCH \
