@@ -35,9 +35,16 @@
 // the buffer is free -- for the Phase-1 datapaths that is the same cycle the
 // old in-engine state machine finished, so timing is unchanged.
 //
-// The provider is cdfg_prov_legacy for now: it selects, by opcode, between
+// A job is described by the CDFG table (config/cdfg/cdfg_table.yaml, generated
+// into cdfg_cfg_pkg), not by a Phase-1 opcode: the coprocessor decodes the
+// instruction with cdfg_cfg_pkg::cdfg_decode() and hands over
+//   cdfg_idx   -- position in CdfgCfg; selects the provider
+//   cdfg_id    -- stable CDFG id; names the job in the ACCEPT trace
+//   cdfg_param -- the instruction's parameter field, already masked by the
+//                 decoder; passed to the provider untouched.
+// The provider is cdfg_prov_legacy for now: it selects, by cdfg_idx, between
 // cdfg_prov_delay (cus_delay) and cdfg_prov_demo (cus_cdfg_demo). The generated,
-// table-driven dispatcher replaces it in Phase-2 step 6.
+// table-driven dispatcher replaces it later in Phase-2 step 6.
 //
 // In the real CVA6 core the CV-X-IF commit transaction is driven at issue time
 // (commit_kill is always 0 there), so a job sees its commit the same cycle it is
@@ -46,7 +53,7 @@
 // standalone unit testbench, which drives the commit interface directly.
 
 module cdfg_engine
-  import cvxif_instr_pkg::*;
+  import cdfg_cfg_pkg::*;
 #(
   parameter int unsigned NrRgprPorts = 2,
   parameter int unsigned XLEN        = 32,
@@ -59,10 +66,11 @@ module cdfg_engine
   input  logic             rst_ni,
 
   // Accepted CDFG job: the host's issue/register handshake has succeeded for a
-  // delay/cdfg opcode this cycle. Captured into the request queue.
+  // CDFG instruction this cycle. Captured into the request queue.
   input  logic             issue_valid_i,
-  input  opcode_t          opcode_i,
-  input  logic [2:0]       latency_sel_i,
+  input  cdfg_idx_t        cdfg_idx_i,     // from cdfg_decode(): selects the provider
+  input  cdfg_id_t         cdfg_id_i,      // from cdfg_decode(): ACCEPT trace name
+  input  cdfg_param_t      cdfg_param_i,   // from cdfg_decode(): to the provider
   input  hartid_t          hartid_i,
   input  id_t              id_i,
   input  logic [4:0]       rd_i,
@@ -76,7 +84,7 @@ module cdfg_engine
   input  logic             result_ready_i,
 
   // There is room in the request queue for another job (drives issue_ready for
-  // the cdfg opcodes).
+  // CDFG instructions).
   output logic             queue_free_o,
 
   // Result interface (single source; arbitration with copro_alu happens in the
@@ -106,8 +114,8 @@ module cdfg_engine
     logic             valid;
     logic             killed;       // a kill has been received for this {hartid,id}
     logic             commit_seen;  // a (non-kill) commit has been received
-    opcode_t          opcode;
-    logic [2:0]       lat_sel;
+    cdfg_idx_t        cdfg_idx;     // provider of the job
+    cdfg_param_t      cdfg_param;   // its parameter field
     hartid_t          hartid;
     id_t              id;
     logic [4:0]       rd;
@@ -223,9 +231,9 @@ module cdfg_engine
   // --------------------------------------------------------------------------
   // Provider (AUTOISA_DIRECT_CI_PROVIDER_CONTRACT.md)
   //
-  //   start : the cycle a live head is dispatched. Operands, parameters and the
-  //           opcode are valid in this cycle only (the job is still at the
-  //           queue head).
+  //   start : the cycle a live head is dispatched. Operands, the parameter
+  //           field and cdfg_idx are valid in this cycle only (the job is still
+  //           at the queue head).
   //   abort : the running job is killed. eng_kill includes eng_q.valid, so
   //           abort can never coincide with start (contract rule C2).
   //   ack   : the provider reports done, the job is not being killed this cycle
@@ -244,7 +252,7 @@ module cdfg_engine
 
   cdfg_prov_legacy #(
       .XLEN    (XLEN),
-      .PARAM_W (3),
+      .PARAM_W (CdfgParamWidth),
       .STATUS_W(1)
   ) i_provider (
       .clk_i     (clk_i),
@@ -252,9 +260,9 @@ module cdfg_engine
       .start_i   (prov_start),
       .abort_i   (prov_abort),
       .ack_i     (prov_ack),
-      .opcode_i  (q0_q.opcode),
+      .idx_i     (q0_q.cdfg_idx),
       .operands_i({q0_q.op_c, q0_q.op_b, q0_q.op_a}),
-      .params_i  (q0_q.lat_sel),
+      .params_i  (q0_q.cdfg_param),
       .idle_o    (prov_idle),
       .done_o    (prov_done),
       .result_o  (prov_result),
@@ -327,8 +335,8 @@ module cdfg_engine
       // interface and is applied next cycle if it targets this job).
       nj.commit_seen = commit_valid_i && !commit_i.commit_kill &&
                        (commit_i.hartid == hartid_i) && (commit_i.id == id_i);
-      nj.opcode      = opcode_i;
-      nj.lat_sel     = latency_sel_i;
+      nj.cdfg_idx    = cdfg_idx_i;
+      nj.cdfg_param  = cdfg_param_i;
       nj.hartid      = hartid_i;
       nj.id          = id_i;
       nj.rd          = rd_i;
@@ -360,8 +368,8 @@ module cdfg_engine
   // --------------------------------------------------------------------------
   always_ff @(posedge clk_i or negedge rst_ni) begin
     if (~rst_ni) begin
-      q0_q   <= '{default: '0, opcode: cvxif_instr_pkg::ILLEGAL};
-      q1_q   <= '{default: '0, opcode: cvxif_instr_pkg::ILLEGAL};
+      q0_q   <= '{default: '0};
+      q1_q   <= '{default: '0};
       eng_q  <= '{default: '0};
       rbuf_q <= '{default: '0};
     end else begin
@@ -391,9 +399,11 @@ module cdfg_engine
       // done is a level: print DONE once per job, in its first done cycle.
       if (prov_start || prov_abort || prov_ack) done_traced_q <= 1'b0;
       else if (trace_done)                      done_traced_q <= 1'b1;
+      // op= is the table name of the CDFG; the generator keeps the names of the
+      // Phase-1 operations (DELAY, CDFG_DEMO), so the CSV reports are unchanged.
       if (issue_valid_i)
         $display("[cdfg] ACCEPT  cyc=%0d id=%0d rd=%0d op=%s lat=%0d",
-                 cyc_q, id_i, rd_i, opcode_i.name(), latency_sel_i);
+                 cyc_q, id_i, rd_i, cdfg_name(cdfg_id_i), cdfg_param_i);
       if (eng_take_run)
         $display("[cdfg] DISPAT  cyc=%0d id=%0d", cyc_q, q0_cu.id);
       if (trace_done)

@@ -52,6 +52,18 @@ module cdfg_tb (
   logic [4:0]  result_rd;
   logic        result_we;
 
+  // The engine describes a job by its CDFG table entry {idx, id, param}
+  // (Phase-2 decision 6); the tests below are written with the Phase-1
+  // opcode and lat_sel, converted here. param is lat_sel zero-extended and not
+  // masked: the engine and providers pass it through untouched.
+  cdfg_cfg_pkg::cdfg_idx_t   cdfg_idx;
+  cdfg_cfg_pkg::cdfg_id_t    cdfg_id;
+  cdfg_cfg_pkg::cdfg_param_t cdfg_param;
+  assign cdfg_idx   = (opcode == DELAY) ? cdfg_cfg_pkg::cdfg_idx_t'(cdfg_cfg_pkg::CDFG_IDX_DELAY)
+                                        : cdfg_cfg_pkg::cdfg_idx_t'(cdfg_cfg_pkg::CDFG_IDX_CDFG_DEMO);
+  assign cdfg_id    = (opcode == DELAY) ? cdfg_cfg_pkg::CDFG_ID_DELAY : cdfg_cfg_pkg::CDFG_ID_CDFG_DEMO;
+  assign cdfg_param = cdfg_cfg_pkg::cdfg_param_t'(latency_sel);
+
   cdfg_engine #(
       .NrRgprPorts (3),
       .XLEN        (32),
@@ -61,7 +73,8 @@ module cdfg_tb (
       .x_commit_t  (x_commit_t)
   ) dut (
       .clk_i(clk), .rst_ni(rst_n),
-      .issue_valid_i(issue_valid), .opcode_i(opcode), .latency_sel_i(latency_sel),
+      .issue_valid_i(issue_valid),
+      .cdfg_idx_i(cdfg_idx), .cdfg_id_i(cdfg_id), .cdfg_param_i(cdfg_param),
       .hartid_i(hartid), .id_i(id), .rd_i(rd), .registers_i(registers),
       .commit_valid_i(commit_valid), .commit_i(commit), .result_ready_i(result_ready),
       .queue_free_o(queue_free), .result_valid_o(result_valid),

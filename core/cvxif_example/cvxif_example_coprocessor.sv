@@ -61,7 +61,8 @@ module cvxif_example_coprocessor
   logic            alu_busy;
 
   // CDFG engine signals (decoupled Direct-CI substrate for cus_delay /
-  // cus_cdfg_demo; see cdfg_engine.sv).
+  // cus_cdfg_demo; see cdfg_engine.sv). cdfg_id is the result's CV-X-IF
+  // transaction id; the CDFG's own id is cdfg_dec.id.
   logic [2:0]      latency_sel;
   logic            is_cdfg_op;
   logic            cdfg_queue_free;
@@ -73,6 +74,16 @@ module cvxif_example_coprocessor
   logic [XLEN-1:0] cdfg_result;
   logic [4:0]      cdfg_rd;
   logic            cdfg_we;
+
+  // The offloaded instruction decoded against the CDFG table
+  // (config/cdfg/cdfg_table.yaml -> cdfg_cfg_pkg). The engine takes the job's
+  // provider (idx), name (id) and parameter field (param) from here, not from
+  // the Phase-1 opcode (Phase-2 plan, decision 6). Until step 7 the Phase-1
+  // decoder still decides accept, writeback, register_read and is_cdfg_op; the
+  // configuration checks (rules K4/K5) show the two agree on every CDFG
+  // instruction, and the simulation check below re-checks it on every job.
+  cdfg_cfg_pkg::cdfg_dec_t cdfg_dec;
+  assign cdfg_dec = cdfg_cfg_pkg::cdfg_decode(issue_req.instr);
 
   // Issue and Register interface
   // Mandatory when X_ISSUE_REGISTER_SPLIT = 0
@@ -170,6 +181,24 @@ module cvxif_example_coprocessor
   // issue/register handshake succeeds for a delay/cdfg opcode.
   assign cdfg_push = issue_valid && is_cdfg_op && issue_ready && cdfg_queue_free;
 
+`ifndef SYNTHESIS
+  // Simulation-only cross-check of the two decoders, until step 7 leaves
+  // cdfg_decode() as the only one: every job pushed into the engine must be a
+  // table hit through a Phase-1 alias, with the Phase-1 decoder's operation name
+  // and latency field. Written as if/$fatal, not as an assertion: the core is
+  // built without assertions enabled (no --assert on the Verilator command).
+  always_ff @(posedge clk_i) begin
+    if (rst_ni && cdfg_push &&
+        (!cdfg_dec.hit || !cdfg_dec.is_alias ||
+         (cdfg_cfg_pkg::CdfgCfg[cdfg_dec.idx].id != cdfg_dec.id) ||
+         (opcode.name() != cdfg_cfg_pkg::cdfg_name(cdfg_dec.id)) ||
+         (cdfg_dec.param != cdfg_cfg_pkg::cdfg_param_t'(latency_sel))))
+      $fatal(1, "CDFG DECODE MISMATCH instr=%08h opcode=%s lat_sel=%0d | cdfg_decode hit=%0b alias=%0b idx=%0d id=%0d param=%0d",
+             issue_req.instr, opcode.name(), latency_sel, cdfg_dec.hit,
+             cdfg_dec.is_alias, cdfg_dec.idx, cdfg_dec.id, cdfg_dec.param);
+  end
+`endif
+
   cdfg_engine #(
       .NrRgprPorts(NrRgprPorts),
       .XLEN(XLEN),
@@ -181,8 +210,9 @@ module cvxif_example_coprocessor
       .clk_i          (clk_i),
       .rst_ni         (rst_ni),
       .issue_valid_i  (cdfg_push),
-      .opcode_i       (opcode),
-      .latency_sel_i  (latency_sel),
+      .cdfg_idx_i     (cdfg_dec.idx),
+      .cdfg_id_i      (cdfg_dec.id),
+      .cdfg_param_i   (cdfg_dec.param),
       .hartid_i       (issue_hartid),
       .id_i           (issue_id),
       .rd_i           (issue_rd),

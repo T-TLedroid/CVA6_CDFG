@@ -67,12 +67,27 @@ module cdfg_engine_equiv_tb;
   } outs_t;
   outs_t o_dut, o_ref;
 
+  // The refactored engine describes a job by its CDFG table entry
+  // {idx, id, param} (Phase-2 decision 6); the frozen Phase-1 engine takes the
+  // opcode and lat_sel. Both are driven from the same stimulus. param is lat_sel
+  // zero-extended and deliberately not masked: CDFG_DEMO is driven with lat_sel
+  // 4..7 here, which its 2-bit instruction field cannot carry, and the
+  // coverage floors below require those jobs.
+  cdfg_cfg_pkg::cdfg_idx_t   cdfg_idx;
+  cdfg_cfg_pkg::cdfg_id_t    cdfg_id;
+  cdfg_cfg_pkg::cdfg_param_t cdfg_param;
+  assign cdfg_idx   = (opcode == DELAY) ? cdfg_cfg_pkg::cdfg_idx_t'(cdfg_cfg_pkg::CDFG_IDX_DELAY)
+                                        : cdfg_cfg_pkg::cdfg_idx_t'(cdfg_cfg_pkg::CDFG_IDX_CDFG_DEMO);
+  assign cdfg_id    = (opcode == DELAY) ? cdfg_cfg_pkg::CDFG_ID_DELAY : cdfg_cfg_pkg::CDFG_ID_CDFG_DEMO;
+  assign cdfg_param = cdfg_cfg_pkg::cdfg_param_t'(latency_sel);
+
   cdfg_engine #(
       .NrRgprPorts(3), .XLEN(32), .hartid_t(hartid_t), .id_t(id_t),
       .registers_t(registers_t), .x_commit_t(x_commit_t)
   ) dut (
       .clk_i(clk), .rst_ni(rst_n),
-      .issue_valid_i(issue_valid), .opcode_i(opcode), .latency_sel_i(latency_sel),
+      .issue_valid_i(issue_valid),
+      .cdfg_idx_i(cdfg_idx), .cdfg_id_i(cdfg_id), .cdfg_param_i(cdfg_param),
       .hartid_i(hartid), .id_i(id), .rd_i(rd), .registers_i(registers),
       .commit_valid_i(commit_valid), .commit_i(commit), .result_ready_i(result_ready),
       .queue_free_o(o_dut.queue_free), .result_valid_o(o_dut.result_valid),

@@ -13,8 +13,9 @@
 // a hand-written dispatcher: step 6 replaces it with the generated, table-driven
 // one (cdfg_dispatch) and deletes this file. Do not add new CDFGs here.
 //
-// Selection: beyond the contract's ports this module takes opcode_i, which picks
-// the provider in the start cycle (DELAY -> delay, any other -> demo). After that
+// Selection: beyond the contract's ports this module takes idx_i, the job's
+// position in the CDFG table (cdfg_cfg_pkg::CdfgCfg), which picks the provider
+// in the start cycle (CDFG_IDX_DELAY -> delay, any other -> demo). After that
 // the provider holding the job is the one that is not idle: ack_i and abort_i go
 // to it alone (an ack sent to an idle provider would break rule C3 for it), and
 // done_o / result_o come from it. Only one provider is ever busy, because a start
@@ -24,9 +25,7 @@
 // (1 << lat_sel) cycles after the start cycle for DELAY and 3 * (1 << lat_sel)
 // for CDFG_DEMO, with lat_sel 6 and 7 giving one cycle per stage (decision 5).
 
-module cdfg_prov_legacy
-  import cvxif_instr_pkg::*;
-#(
+module cdfg_prov_legacy #(
   parameter int unsigned XLEN     = 32,
   parameter int unsigned PARAM_W  = 3,
   parameter int unsigned STATUS_W = 1
@@ -37,7 +36,7 @@ module cdfg_prov_legacy
   input  logic                     start_i,
   input  logic                     abort_i,
   input  logic                     ack_i,
-  input  opcode_t                  opcode_i,     // DELAY or CDFG_DEMO
+  input  cdfg_cfg_pkg::cdfg_idx_t  idx_i,        // which CDFG (table position)
   input  logic [2:0][XLEN-1:0]     operands_i,   // rs1, rs2, rs3
   input  logic [PARAM_W-1:0]       params_i,     // lat_sel
   // provider -> engine
@@ -51,7 +50,7 @@ module cdfg_prov_legacy
   // win over it (rule C2 makes them exclusive anyway).
   logic start_ok, sel_delay;
   assign start_ok  = start_i && idle_o && !abort_i && !ack_i;
-  assign sel_delay = (opcode_i == cvxif_instr_pkg::DELAY);
+  assign sel_delay = (idx_i == cdfg_cfg_pkg::cdfg_idx_t'(cdfg_cfg_pkg::CDFG_IDX_DELAY));
 
   // Per-provider contract signals: d_* = cdfg_prov_delay, m_* = cdfg_prov_demo.
   logic                d_start, d_abort, d_ack, d_idle, d_done;

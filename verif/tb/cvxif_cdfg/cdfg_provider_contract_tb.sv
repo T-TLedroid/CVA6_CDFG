@@ -61,7 +61,11 @@ module cdfg_provider_contract_tb;
   logic                 start, abort, ack;
   logic [2:0][XLEN-1:0] operands;
   logic [2:0]           params;
-  cvxif_instr_pkg::opcode_t opcode;   // cdfg_prov_legacy only
+  cvxif_instr_pkg::opcode_t opcode;   // cdfg_prov_legacy only, as its table index:
+  cdfg_cfg_pkg::cdfg_idx_t  idx;
+  assign idx = (opcode == cvxif_instr_pkg::DELAY)
+             ? cdfg_cfg_pkg::cdfg_idx_t'(cdfg_cfg_pkg::CDFG_IDX_DELAY)
+             : cdfg_cfg_pkg::cdfg_idx_t'(cdfg_cfg_pkg::CDFG_IDX_CDFG_DEMO);
   // ---- provider outputs ----------------------------------------------------
   logic                 idle, done, status;
   logic [XLEN-1:0]      result;
@@ -86,7 +90,7 @@ module cdfg_provider_contract_tb;
   cdfg_prov_legacy #(.XLEN(XLEN)) dut_legacy (
     .clk_i(clk), .rst_ni(rst_n),
     .start_i(start && is_legacy), .abort_i(abort && is_legacy), .ack_i(ack && is_legacy),
-    .opcode_i(opcode), .operands_i(operands), .params_i(params),
+    .idx_i(idx), .operands_i(operands), .params_i(params),
     .idle_o(l_idle), .done_o(l_done), .result_o(l_result), .status_o(l_status)
   );
 
