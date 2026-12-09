@@ -55,7 +55,8 @@ Key invariants (tutorial §3.1, §4, §8):
 - `issue_ready = request_queue_has_free_entry` — **not** `!engine_busy`. An
   accepted CI may wait in the queue while the engine runs.
 - Acceptance is atomic on `issue_valid && issue_ready && issue_resp.accept`; the
-  full job (id, rd, operands, opcode/latency) is captured into the queue that
+  full job (id, rd, operands, CDFG table index and parameter field; opcode and
+  latency before Phase 2 step 6) is captured into the queue that
   cycle and no longer depends on the host holding the issue signals.
 - Results, commits, and kills are all keyed on `hartid + id`.
 - `result_valid = compute_done && commit_seen && !killed`. Speculative compute
@@ -105,15 +106,19 @@ The engine slot `eng_q` holds only the identity of the running job (`valid`,
 contract in [`AUTOISA_DIRECT_CI_PROVIDER_CONTRACT.md`](./AUTOISA_DIRECT_CI_PROVIDER_CONTRACT.md):
 
 ```
-queue head ──start (operands, lat_sel, opcode)──► provider ──done/result──► result buffer
-                 engine slot: identity only          ▲ abort (kill)   ack (result taken)
+queue head ──start (operands, param, idx)──► dispatcher ──► provider[idx] ──done/result──► result buffer
+                 engine slot: identity only        ▲ abort (kill)   ack (result taken)
 ```
 
-The provider today is `cdfg_prov_legacy.sv`. Step 3 moved the two Phase-1 datapaths into it
-unchanged, and steps 4-5 moved each into its own provider: `cdfg_prov_delay.sv` and
-`cdfg_prov_demo.sv`. What remains in `cdfg_prov_legacy.sv` picks the provider by opcode at
-start and routes `ack`/`abort` to the one holding the job. The flow of the two datapaths is
-unchanged (`DELAY` is the one-stage case, in its own provider):
+Since Phase 2 step 6 a job carries its CDFG table entry, not a Phase-1 opcode: the
+coprocessor decodes the instruction with `cdfg_cfg_pkg::cdfg_decode()` and the queue holds
+the table index `idx` (selects the provider) and the parameter field `param` (for these two
+CDFGs, `lat_sel`); the CDFG id goes to the `ACCEPT` trace. The engine's provider is
+`cdfg_dispatch.sv`: it starts the provider at `idx` and routes `ack`/`abort` to the one
+holding the job. The providers, one per table entry, are instantiated by the generated
+`cdfg_prov_bank.sv`: `cdfg_prov_delay.sv` and `cdfg_prov_demo.sv` (Phase 2 steps 3-5 moved
+the two Phase-1 datapaths there unchanged). The flow of the two datapaths is unchanged
+(`DELAY` is the one-stage case, in its own provider):
 
 ```
 P_IDLE ──start──► P_RUN1 ──cnt──► {DELAY: done, rd=rs1}
@@ -208,7 +213,8 @@ only exercisable at module level — the remaining testbench work.
 
 **New**
 - `core/cvxif_example/cdfg_engine.sv` — the Direct-CI substrate (queue + engine slot + result buffer + job state; no datapath since Phase 2 step 3).
-- `core/cvxif_example/cdfg_prov_legacy.sv` — selection between `cdfg_prov_delay` and `cdfg_prov_demo` by opcode (Phase 2 steps 3-5; transitional).
+- `core/cvxif_example/cdfg_dispatch.sv` — table-driven dispatcher: starts the provider of the job's table index, routes `ack`/`abort` to the provider holding the job (Phase 2 step 6; replaced the transitional `cdfg_prov_legacy.sv`).
+- `core/cvxif_example/cdfg_prov_bank.sv` — generated from `config/cdfg/cdfg_table.yaml`: one provider instance per CDFG (Phase 2 step 6).
 - `core/cvxif_example/cdfg_prov_delay.sv` — the `cus_delay` provider (Phase 2 step 4).
 - `core/cvxif_example/cdfg_prov_demo.sv` — the `cus_cdfg_demo` provider (Phase 2 step 5).
 - `verif/tests/custom/cv_xif/cvxif_delay.S`, `cvxif_cdfg_demo.S` — directed self-check tests.
@@ -216,9 +222,9 @@ only exercisable at module level — the remaining testbench work.
 **Modified**
 - `core/cvxif_example/include/cvxif_instr_pkg.sv` — `DELAY`/`CDFG_DEMO` opcodes + entries.
 - `core/cvxif_example/instr_decoder.sv` — emits `latency_sel_o`.
-- `core/cvxif_example/cvxif_example_coprocessor.sv` — engine instance, issue routing, result arbiter, commit/backpressure wiring.
+- `core/cvxif_example/cvxif_example_coprocessor.sv` — engine instance, issue routing, result arbiter, commit/backpressure wiring; since Phase 2 step 6 also `cdfg_decode()` of the instruction for the engine, with a simulation-only cross-check against the Phase-1 decoder.
 - `core/include/issue_stage.sv`, `core/issue_read_operands.sv`, `core/include/build_config_pkg.sv` — rs3 forwarding fixes.
-- `core/Flist.cva6`, `core/Flist.cva6_gate` — added `cdfg_engine.sv`, `cdfg_prov_delay.sv`, `cdfg_prov_demo.sv` and `cdfg_prov_legacy.sv`.
+- `core/Flist.cva6`, `core/Flist.cva6_gate` — added `include/cdfg_cfg_pkg.sv`, `cdfg_engine.sv`, `cdfg_prov_delay.sv`, `cdfg_prov_demo.sv`, `cdfg_prov_bank.sv` and `cdfg_dispatch.sv`.
 - `verif/tests/custom/cv_xif/cvxif_macros.h` — `cus_delay` / `cus_cdfg_demo` macros.
 - `verif/tests/testlist_cvxif.yaml` — testlist entries.
 

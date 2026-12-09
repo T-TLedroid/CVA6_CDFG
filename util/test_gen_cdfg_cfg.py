@@ -7,8 +7,10 @@
     python3 util/test_gen_cdfg_cfg.py --list-mutations
     python3 util/test_gen_cdfg_cfg.py --emit-mutation NAME OUT.sv
 
-The tests cover: the committed table and its derived encodings; the validator
-(one negative case per rule); the assembler round trip of every .insn template
+The tests cover: the committed table and its derived encodings; the generated
+package and provider bank (current, one instance per CDFG on its own index, every
+provider file present); the validator (one negative case per rule); the
+assembler round trip of every .insn template
 and of the Phase-1 macros in cvxif_macros.h; and the latency expressions against
 the measured Phase-1 latency CSVs.
 
@@ -226,6 +228,10 @@ def test_generated_file_is_current():
     assert text == g.render_sv(g.validate(raw_table())), "rendering is not deterministic"
     with open(g.DEFAULT_SV, encoding="utf-8") as f:
         assert f.read() == text, "cdfg_cfg_pkg.sv is stale; run python3 util/gen_cdfg_cfg.py"
+    bank = g.render_bank(g.validate(raw_table()))
+    assert bank == g.render_bank(g.validate(raw_table())), "rendering is not deterministic"
+    with open(g.DEFAULT_BANK, encoding="utf-8") as f:
+        assert f.read() == bank, "cdfg_prov_bank.sv is stale; run python3 util/gen_cdfg_cfg.py"
     quiet = io.StringIO()
     with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(quiet), \
             contextlib.redirect_stderr(quiet):
@@ -235,6 +241,64 @@ def test_generated_file_is_current():
             f.write(text.replace("NbCdfg = 2", "NbCdfg = 3"))
         assert g.main(["--check", "--sv-out", stale]) == 1, "--check accepted a stale file"
         assert g.main(["--check", "--sv-out", os.path.join(d, "missing.sv")]) == 1
+        stale = os.path.join(d, "bank.sv")
+        with open(stale, "w", encoding="utf-8") as f:
+            f.write(bank.replace("start_i[1]", "start_i[0]"))
+        assert g.main(["--check", "--bank-out", stale]) == 1, "--check accepted a stale bank"
+        assert g.main(["--check", "--bank-out", os.path.join(d, "missing.sv")]) == 1
+
+
+def test_provider_bank():
+    """One instance per CDFG, of its provider, wired to its own index only."""
+    t = g.validate(raw_table())
+    bank = g.render_bank(t)
+    insts = re.findall(r"^  (\w+) #\(\n(?:.*\n)*?  \) i_(\w+) \(\n((?:      \..*\n)+)  \);",
+                       bank, re.M)
+    assert [(p, n) for p, n, _ in insts] == [(c["provider"], c["name"]) for c in t["cdfgs"]], \
+        insts
+    for i, (_, name, ports) in enumerate(insts):
+        idx = set(re.findall(r"\[(\d+)\]", ports))
+        assert idx == {str(i)}, (name, idx)
+        for port in ("start_i", "abort_i", "ack_i", "idle_o", "done_o", "result_o", "status_o"):
+            assert f".{port:<10}({port}[{i}])" in ports, (name, port)
+    return f"{len(insts)} provider instances"
+
+
+def test_provider_files():
+    """Every provider named by the table exists as a module in core/cvxif_example."""
+    t = g.validate(raw_table())
+    g.check_providers(t)
+    with tempfile.TemporaryDirectory() as d:
+        for c in t["cdfgs"]:
+            with open(os.path.join(d, c["provider"] + ".sv"), "w", encoding="utf-8") as f:
+                f.write(f"// test\nmodule {c['provider']} #(\n);\nendmodule\n")
+        g.check_providers(t, d)
+        t["cdfgs"][0]["provider"] = "cdfg_prov_missing"
+        try:
+            g.check_providers(t, d)
+        except g.CfgError as exc:
+            assert "has no file" in str(exc), exc
+        else:
+            raise AssertionError("a provider without a file was accepted")
+        with open(os.path.join(d, "cdfg_prov_missing.sv"), "w", encoding="utf-8") as f:
+            f.write("module cdfg_prov_missing_v2 (\n);\nendmodule\n")
+        try:
+            g.check_providers(t, d)
+        except g.CfgError as exc:
+            assert "does not declare module" in str(exc), exc
+        else:
+            raise AssertionError("a provider file without that module was accepted")
+    quiet = io.StringIO()
+    raw = raw_table()
+    by_name(raw, "delay")["provider"] = "cdfg_prov_missing"
+    with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(quiet), \
+            contextlib.redirect_stderr(quiet):
+        import yaml
+        bad = os.path.join(d, "table.yaml")
+        with open(bad, "w", encoding="utf-8") as f:
+            yaml.safe_dump(raw, f)
+        assert g.main(["--check", "--yaml", bad]) == 2, "main accepted a missing provider"
+    assert "'cdfg_prov_missing' has no file" in quiet.getvalue(), quiet.getvalue()
 
 
 def test_negative_cases():
@@ -397,9 +461,10 @@ def test_latency_matches_measured_csv():
     return f"{rows} measured rows, {len(seen)} (cdfg, lat_sel) points"
 
 
-TESTS = [test_table_values, test_generated_file_is_current, test_negative_cases,
-         test_mutations_are_valid_and_distinct, test_expressions, test_insn_templates_assemble,
-         test_legacy_macros_assemble, test_latency_matches_measured_csv]
+TESTS = [test_table_values, test_generated_file_is_current, test_provider_bank,
+         test_provider_files, test_negative_cases, test_mutations_are_valid_and_distinct,
+         test_expressions, test_insn_templates_assemble, test_legacy_macros_assemble,
+         test_latency_matches_measured_csv]
 
 
 def main(argv):

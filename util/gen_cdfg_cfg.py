@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0
-"""Generate the AutoISA Direct-CI CDFG configuration package.
+"""Generate the AutoISA Direct-CI CDFG configuration package and provider bank.
 
 Reads config/cdfg/cdfg_table.yaml (the source of truth, see the comments there
-for the schema), validates it, and writes
-core/cvxif_example/include/cdfg_cfg_pkg.sv.
+for the schema), validates it, checks that every provider it names exists in
+core/cvxif_example/, and writes
+  core/cvxif_example/include/cdfg_cfg_pkg.sv  (table, decoder, trace names)
+  core/cvxif_example/cdfg_prov_bank.sv        (one provider instance per CDFG)
 
     python3 util/gen_cdfg_cfg.py            # (re)generate
-    python3 util/gen_cdfg_cfg.py --check    # exit 1 if the committed file is stale
+    python3 util/gen_cdfg_cfg.py --check    # exit 1 if a committed file is stale
     python3 util/gen_cdfg_cfg.py --list     # print the table and .insn templates
 
-The generated package is committed, so building the RTL never needs Python.
+The generated files are committed, so building the RTL never needs Python.
 """
 
 import argparse
@@ -25,6 +27,8 @@ import textwrap
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_YAML = os.path.join(REPO, "config", "cdfg", "cdfg_table.yaml")
 DEFAULT_SV = os.path.join(REPO, "core", "cvxif_example", "include", "cdfg_cfg_pkg.sv")
+DEFAULT_BANK = os.path.join(REPO, "core", "cvxif_example", "cdfg_prov_bank.sv")
+PROVIDER_DIR = os.path.join(REPO, "core", "cvxif_example")
 
 SCHEMA_VERSION = 1
 XLEN_FOR_CHECKS = 32
@@ -396,6 +400,23 @@ def load(path):
     return validate(raw)
 
 
+def check_providers(table, provider_dir=PROVIDER_DIR):
+    """Every provider named by the table must be a module in <provider>.sv.
+
+    Kept out of validate(): validation is about the table alone, while this
+    looks at the RTL tree (the generated bank instantiates these modules)."""
+    for c in table["cdfgs"]:
+        path = os.path.join(provider_dir, c["provider"] + ".sv")
+        rel = os.path.relpath(path, REPO)
+        if not os.path.isfile(path):
+            raise CfgError(f"{c['name']}.provider: {c['provider']!r} has no file {rel}")
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        if not re.search(rf"^\s*module\s+{re.escape(c['provider'])}\b", text, re.M):
+            raise CfgError(f"{c['name']}.provider: {rel} does not declare "
+                           f"module {c['provider']}")
+
+
 # --------------------------------------------------------------------------
 # Rendering
 # --------------------------------------------------------------------------
@@ -545,6 +566,76 @@ def render_sv(table, yaml_rel="config/cdfg/cdfg_table.yaml"):
     return "\n".join(out) + "\n"
 
 
+def render_bank(table, yaml_rel="config/cdfg/cdfg_table.yaml"):
+    """The provider bank: one instance of each CDFG's provider, at its index.
+
+    A package cannot instantiate a module by name, so this part of the dispatcher
+    is generated. Every provider has the contract ports, so one template serves
+    all of them; which index sees start / ack / abort is decided by the
+    hand-written cdfg_dispatch.sv."""
+    cdfgs = table["cdfgs"]
+    out = []
+    w = out.append
+    w("// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0")
+    w("//")
+    w("// GENERATED FILE -- DO NOT EDIT.")
+    w(f"// Source : {yaml_rel}")
+    w("// Tool   : util/gen_cdfg_cfg.py   (python3 util/gen_cdfg_cfg.py --check verifies it)")
+    w("//")
+    w("// AutoISA Direct-CI provider bank (Phase 2): one instance of each CDFG's provider,")
+    w("// at the CDFG's index in cdfg_cfg_pkg::CdfgCfg. Every provider follows the provider")
+    w("// contract (AUTOISA_DIRECT_CI_PROVIDER_CONTRACT.md); the bank only wires the")
+    w("// contract signals of index i to provider i. Which index sees start, ack and")
+    w("// abort is decided by cdfg_dispatch.sv. Operands and parameters go to all")
+    w("// providers; a provider reads them only in its start cycle.")
+    w("//")
+    w("//   idx  id  name        provider")
+    for i, c in enumerate(cdfgs):
+        w(f"//   {i:<4} {c['id']:<3} {c['name']:<11} {c['provider']}")
+    w("")
+    w("module cdfg_prov_bank #(")
+    w("  parameter int unsigned XLEN     = 32,")
+    w("  parameter int unsigned PARAM_W  = cdfg_cfg_pkg::CdfgParamWidth,")
+    w("  parameter int unsigned STATUS_W = cdfg_cfg_pkg::CdfgStatusWidth")
+    w(") (")
+    w("  input  logic                                          clk_i,")
+    w("  input  logic                                          rst_ni,")
+    w("  // engine side, one bit / entry per index")
+    w("  input  logic [cdfg_cfg_pkg::NbCdfg-1:0]               start_i,")
+    w("  input  logic [cdfg_cfg_pkg::NbCdfg-1:0]               abort_i,")
+    w("  input  logic [cdfg_cfg_pkg::NbCdfg-1:0]               ack_i,")
+    w("  input  logic [2:0][XLEN-1:0]                          operands_i,   // rs1, rs2, rs3")
+    w("  input  logic [PARAM_W-1:0]                            params_i,")
+    w("  output logic [cdfg_cfg_pkg::NbCdfg-1:0]               idle_o,")
+    w("  output logic [cdfg_cfg_pkg::NbCdfg-1:0]               done_o,")
+    w("  output logic [cdfg_cfg_pkg::NbCdfg-1:0][XLEN-1:0]     result_o,")
+    w("  output logic [cdfg_cfg_pkg::NbCdfg-1:0][STATUS_W-1:0] status_o")
+    w(");")
+    for i, c in enumerate(cdfgs):
+        w("")
+        w(f"  // [{i}] {c['name']} (id {c['id']}, {c['mnemonic']})")
+        w(f"  {c['provider']} #(")
+        w("      .XLEN    (XLEN),")
+        w("      .PARAM_W (PARAM_W),")
+        w("      .STATUS_W(STATUS_W)")
+        w(f"  ) i_{c['name']} (")
+        w("      .clk_i     (clk_i),")
+        w("      .rst_ni    (rst_ni),")
+        w(f"      .start_i   (start_i[{i}]),")
+        w(f"      .abort_i   (abort_i[{i}]),")
+        w(f"      .ack_i     (ack_i[{i}]),")
+        w("      .operands_i(operands_i),")
+        w("      .params_i  (params_i),")
+        w(f"      .idle_o    (idle_o[{i}]),")
+        w(f"      .done_o    (done_o[{i}]),")
+        w(f"      .result_o  (result_o[{i}]),")
+        w(f"      .status_o  (status_o[{i}])")
+        w("  );")
+    w("")
+    w("endmodule")
+    return "\n".join(out) + "\n"
+
+
 def render_list(table):
     cls = table["class"]
     lines = [f"class {cls['name']}: opcode {cls['opcode_name']} (7'b{cls['opcode']:07b}), "
@@ -563,13 +654,15 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--yaml", default=DEFAULT_YAML, help="configuration table")
     ap.add_argument("--sv-out", default=DEFAULT_SV, help="generated SystemVerilog package")
+    ap.add_argument("--bank-out", default=DEFAULT_BANK, help="generated provider bank")
     ap.add_argument("--check", action="store_true",
-                    help="do not write; exit 1 if the generated file is missing or stale")
+                    help="do not write; exit 1 if a generated file is missing or stale")
     ap.add_argument("--list", action="store_true", help="print the table and exit")
     args = ap.parse_args(argv)
 
     try:
         table = load(args.yaml)
+        check_providers(table)
     except (CfgError, OSError) as exc:
         print(f"gen_cdfg_cfg: error: {exc}", file=sys.stderr)
         return 2
@@ -581,29 +674,31 @@ def main(argv=None):
     yaml_rel = os.path.relpath(os.path.abspath(args.yaml), REPO)
     if yaml_rel.startswith(".."):
         yaml_rel = os.path.basename(args.yaml)
-    text = render_sv(table, yaml_rel)
-    old = None
-    if os.path.exists(args.sv_out):
-        with open(args.sv_out, encoding="utf-8") as f:
-            old = f.read()
-    if args.check:
-        if old == text:
-            print(f"gen_cdfg_cfg: {os.path.relpath(args.sv_out, REPO)} is up to date "
-                  f"({len(table['cdfgs'])} CDFGs)")
-            return 0
-        print(f"gen_cdfg_cfg: {args.sv_out} is "
-              f"{'missing' if old is None else 'stale'}; run python3 util/gen_cdfg_cfg.py",
-              file=sys.stderr)
-        if old is not None:
-            sys.stderr.writelines(difflib.unified_diff(
-                old.splitlines(True), text.splitlines(True), "committed", "generated", n=1))
-        return 1
-    if old != text:
-        with open(args.sv_out, "w", encoding="utf-8") as f:
-            f.write(text)
-    print(f"gen_cdfg_cfg: {'wrote' if old != text else 'unchanged'} "
-          f"{os.path.relpath(args.sv_out, REPO)} ({len(table['cdfgs'])} CDFGs)")
-    return 0
+    n = len(table["cdfgs"])
+    rc = 0
+    for path, text in ((args.sv_out, render_sv(table, yaml_rel)),
+                       (args.bank_out, render_bank(table, yaml_rel))):
+        rel = os.path.relpath(path, REPO)
+        old = None
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as f:
+                old = f.read()
+        if args.check:
+            if old == text:
+                print(f"gen_cdfg_cfg: {rel} is up to date ({n} CDFGs)")
+                continue
+            print(f"gen_cdfg_cfg: {path} is {'missing' if old is None else 'stale'}; "
+                  "run python3 util/gen_cdfg_cfg.py", file=sys.stderr)
+            if old is not None:
+                sys.stderr.writelines(difflib.unified_diff(
+                    old.splitlines(True), text.splitlines(True), "committed", "generated", n=1))
+            rc = 1
+            continue
+        if old != text:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+        print(f"gen_cdfg_cfg: {'wrote' if old != text else 'unchanged'} {rel} ({n} CDFGs)")
+    return rc
 
 
 if __name__ == "__main__":

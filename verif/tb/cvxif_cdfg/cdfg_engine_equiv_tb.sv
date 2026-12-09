@@ -12,7 +12,7 @@
 // cdfg_provider_checker watches the new engine <-> provider boundary, so an
 // engine that breaks the provider contract fails with CONTRACT VIOLATION even
 // if the outputs happen to agree. Further checkers are bound to every
-// cdfg_prov_delay and cdfg_prov_demo instance inside it.
+// cdfg_prov_delay and cdfg_prov_demo instance behind its dispatcher.
 //
 // Stimulus is random and deliberately harsher than the real core (which never
 // kills and never applies result backpressure): commit or kill at any time and
@@ -121,7 +121,7 @@ module cdfg_engine_equiv_tb;
   );
 
   // Provider contract on every inner provider as well: an ack or abort that the
-  // selection logic sends to the wrong provider is invisible at the boundary
+  // dispatcher (cdfg_dispatch) sends to the wrong provider is invisible at the boundary
   // above, but breaks the contract of the provider that receives it. bind
   // follows the module wherever it is instantiated.
   bind cdfg_prov_delay cdfg_provider_checker #(

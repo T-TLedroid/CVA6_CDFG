@@ -8,13 +8,17 @@
 //
 // +DUT selects the provider (one build serves all):
 //   ref     verif/tb/cvxif_cdfg/cdfg_prov_ref.sv      (default; template provider)
-//   legacy  core/cvxif_example/cdfg_prov_legacy.sv    (Phase-1 delay + demo)
+//   dispatch core/cvxif_example/cdfg_dispatch.sv     (delay + demo behind the
+//                                                     table-driven dispatcher)
 //   delay   core/cvxif_example/cdfg_prov_delay.sv     (cus_delay)
 //   demo    core/cvxif_example/cdfg_prov_demo.sv      (cus_cdfg_demo)
 // The late-ack and abort-while-done cases matter for the real providers: the
 // engine always acks in the first done cycle, so they are reachable only here.
 // A new provider needs an instance, an entry in the output mux and its
 // reference model in model_latency() / model_result() / model_status().
+// Every provider module also gets a checker of its own by bind (below), wherever
+// it is instantiated; inside cdfg_dispatch that is the only place where an ack
+// or abort routed to the wrong provider is visible.
 //
 // +NCYC=<cycles> (default 20000).
 //
@@ -43,25 +47,27 @@ module cdfg_provider_contract_tb;
   always #5 clk = ~clk;
 
   int unsigned VIOL = 0;
-  string       DUT  = "ref";      // +DUT=ref | legacy | delay | demo : provider under test
-  typedef enum int unsigned {D_REF, D_LEGACY, D_DELAY, D_DEMO} dut_e;
+  string       DUT  = "ref";      // +DUT=ref | dispatch | delay | demo : provider under test
+  typedef enum int unsigned {D_REF, D_DISPATCH, D_DELAY, D_DEMO} dut_e;
+  string       MOD;               // module name of the provider under test
   dut_e        sel = D_REF;
   initial begin
     void'($value$plusargs("VIOL=%d", VIOL));
     void'($value$plusargs("NCYC=%d", NCYC));
     void'($value$plusargs("DUT=%s", DUT));
-    if      (DUT == "ref")    sel = D_REF;
-    else if (DUT == "legacy") sel = D_LEGACY;
-    else if (DUT == "delay")  sel = D_DELAY;
-    else if (DUT == "demo")   sel = D_DEMO;
+    if      (DUT == "ref")      sel = D_REF;
+    else if (DUT == "dispatch") sel = D_DISPATCH;
+    else if (DUT == "delay")    sel = D_DELAY;
+    else if (DUT == "demo")     sel = D_DEMO;
     else $fatal(1, "unknown +DUT=%s", DUT);
+    MOD = (sel == D_DISPATCH) ? "cdfg_dispatch" : {"cdfg_prov_", DUT};
   end
 
   // ---- engine-side drive (changes on negedge, sampled on posedge) ----------
   logic                 start, abort, ack;
   logic [2:0][XLEN-1:0] operands;
   logic [2:0]           params;
-  cvxif_instr_pkg::opcode_t opcode;   // cdfg_prov_legacy only, as its table index:
+  cvxif_instr_pkg::opcode_t opcode;   // cdfg_dispatch only, as its table index:
   cdfg_cfg_pkg::cdfg_idx_t  idx;
   assign idx = (opcode == cvxif_instr_pkg::DELAY)
              ? cdfg_cfg_pkg::cdfg_idx_t'(cdfg_cfg_pkg::CDFG_IDX_DELAY)
@@ -71,14 +77,14 @@ module cdfg_provider_contract_tb;
   logic [XLEN-1:0]      result;
 
   // All providers are built; +DUT selects which one is driven and observed.
-  logic                 r_idle, r_done, r_status, l_idle, l_done, l_status;
+  logic                 r_idle, r_done, r_status, x_idle, x_done, x_status;
   logic                 d_idle, d_done, d_status, m_idle, m_done, m_status;
-  logic [XLEN-1:0]      r_result, l_result, d_result, m_result;
-  logic                 is_ref, is_legacy, is_delay, is_demo;
-  assign is_ref    = (sel == D_REF);
-  assign is_legacy = (sel == D_LEGACY);
-  assign is_delay  = (sel == D_DELAY);
-  assign is_demo   = (sel == D_DEMO);
+  logic [XLEN-1:0]      r_result, x_result, d_result, m_result;
+  logic                 is_ref, is_dispatch, is_delay, is_demo;
+  assign is_ref      = (sel == D_REF);
+  assign is_dispatch = (sel == D_DISPATCH);
+  assign is_delay    = (sel == D_DELAY);
+  assign is_demo     = (sel == D_DEMO);
 
   cdfg_prov_ref #(.XLEN(XLEN)) dut_ref (
     .clk_i(clk), .rst_ni(rst_n),
@@ -87,11 +93,11 @@ module cdfg_provider_contract_tb;
     .idle_o(r_idle), .done_o(r_done), .result_o(r_result), .status_o(r_status)
   );
 
-  cdfg_prov_legacy #(.XLEN(XLEN)) dut_legacy (
+  cdfg_dispatch #(.XLEN(XLEN), .PARAM_W(3), .STATUS_W(1)) dut_dispatch (
     .clk_i(clk), .rst_ni(rst_n),
-    .start_i(start && is_legacy), .abort_i(abort && is_legacy), .ack_i(ack && is_legacy),
+    .start_i(start && is_dispatch), .abort_i(abort && is_dispatch), .ack_i(ack && is_dispatch),
     .idx_i(idx), .operands_i(operands), .params_i(params),
-    .idle_o(l_idle), .done_o(l_done), .result_o(l_result), .status_o(l_status)
+    .idle_o(x_idle), .done_o(x_done), .result_o(x_result), .status_o(x_status)
   );
 
   cdfg_prov_delay #(.XLEN(XLEN)) dut_delay (
@@ -108,26 +114,28 @@ module cdfg_provider_contract_tb;
     .idle_o(m_idle), .done_o(m_done), .result_o(m_result), .status_o(m_status)
   );
 
-  assign idle   = is_demo ? m_idle   : is_delay ? d_idle   : is_legacy ? l_idle   : r_idle;
-  assign done   = is_demo ? m_done   : is_delay ? d_done   : is_legacy ? l_done   : r_done;
-  assign result = is_demo ? m_result : is_delay ? d_result : is_legacy ? l_result : r_result;
-  assign status = is_demo ? m_status : is_delay ? d_status : is_legacy ? l_status : r_status;
+  assign idle   = is_demo ? m_idle   : is_delay ? d_idle   : is_dispatch ? x_idle   : r_idle;
+  assign done   = is_demo ? m_done   : is_delay ? d_done   : is_dispatch ? x_done   : r_done;
+  assign result = is_demo ? m_result : is_delay ? d_result : is_dispatch ? x_result : r_result;
+  assign status = is_demo ? m_status : is_delay ? d_status : is_dispatch ? x_status : r_status;
 
   // ---- reference models: expected latency, result and status of a job ------
   // cdfg_prov_ref     : see the header of cdfg_prov_ref.sv.
-  // cdfg_prov_legacy  : Phase-1 semantics (AUTOISA_DIRECT_CI_DESIGN.md). One stage
-  //   lasts (1 << lat_sel) cycles, held in a 6-bit counter, so lat_sel 6 and 7
-  //   wrap to 0 and take one cycle (decision 5). DELAY is one stage and returns
-  //   rs1; CDFG_DEMO is three stages and returns ((rs1*rs2)+rs3) ^ (rs1+rs3).
-  // cdfg_prov_delay   : the DELAY operation of cdfg_prov_legacy, without opcode_i.
-  // cdfg_prov_demo    : the CDFG_DEMO operation of cdfg_prov_legacy, without opcode_i.
+  // The two Phase-1 operations (AUTOISA_DIRECT_CI_DESIGN.md): one stage lasts
+  //   (1 << lat_sel) cycles, held in a 6-bit counter, so lat_sel 6 and 7 wrap to
+  //   0 and take one cycle (decision 5). DELAY is one stage and returns rs1;
+  //   CDFG_DEMO is three stages and returns ((rs1*rs2)+rs3) ^ (rs1+rs3).
+  // cdfg_prov_delay   : DELAY.
+  // cdfg_prov_demo    : CDFG_DEMO.
+  // cdfg_dispatch     : DELAY or CDFG_DEMO, whichever the table index of the job's
+  //                     start cycle selects.
   function automatic int unsigned model_latency();
     logic [5:0]  per;
     int unsigned stage;
     if (is_ref) return int'(operands[0][3:0]) + 1;
     per   = 6'd1 << params[2:0];
     stage = (per == 6'd0) ? 1 : int'(per);
-    if (is_delay || (is_legacy && opcode == cvxif_instr_pkg::DELAY)) return stage;
+    if (is_delay || (is_dispatch && opcode == cvxif_instr_pkg::DELAY)) return stage;
     return 3 * stage;
   endfunction
   // Shortest latency the provider can have: its coverage floor counts jobs there.
@@ -136,7 +144,7 @@ module cdfg_provider_contract_tb;
   endfunction
   function automatic logic [XLEN-1:0] model_result();
     if (is_ref) return params[0] ? (operands[0] + operands[1]) : (operands[0] ^ operands[1]);
-    if (is_delay || (is_legacy && opcode == cvxif_instr_pkg::DELAY)) return operands[0];
+    if (is_delay || (is_dispatch && opcode == cvxif_instr_pkg::DELAY)) return operands[0];
     return ((operands[0] * operands[1]) + operands[2]) ^ (operands[0] + operands[2]);
   endfunction
   function automatic logic model_status();
@@ -189,6 +197,23 @@ module cdfg_provider_contract_tb;
     .start_i(chk_start), .abort_i(chk_abort), .ack_i(chk_ack),
     .idle_i(chk_idle), .done_i(chk_done),
     .result_i(chk_result), .status_i(status)
+  );
+
+  // A checker on every provider module as well, on its real (never mutated)
+  // ports: this is what sees a dispatcher route ack/abort to the wrong provider.
+  bind cdfg_prov_delay cdfg_provider_checker #(
+      .XLEN(XLEN), .STATUS_W(STATUS_W), .NAME("cdfg_prov_delay")
+  ) i_contract_chk (
+      .clk_i(clk_i), .rst_ni(rst_ni),
+      .start_i(start_i), .abort_i(abort_i), .ack_i(ack_i),
+      .idle_i(idle_o), .done_i(done_o), .result_i(result_o), .status_i(status_o)
+  );
+  bind cdfg_prov_demo cdfg_provider_checker #(
+      .XLEN(XLEN), .STATUS_W(STATUS_W), .NAME("cdfg_prov_demo")
+  ) i_contract_chk (
+      .clk_i(clk_i), .rst_ni(rst_ni),
+      .start_i(start_i), .abort_i(abort_i), .ack_i(ack_i),
+      .idle_i(idle_o), .done_i(done_o), .result_i(result_o), .status_i(status_o)
   );
 
   // ---- randomized legal engine model --------------------------------------
@@ -299,10 +324,10 @@ module cdfg_provider_contract_tb;
              n_start, n_ack, n_abort_run, n_abort_held, n_abort_idle,
              n_late_ack, n_latmin, n_lat16, n_hold_max);
 
-    $display("[provider_contract] cdfg_prov_%s: start=%0d ack=%0d abort(run/held/idle)=%0d/%0d/%0d late_ack=%0d latmin=%0d lat16+=%0d hold_max=%0d",
-             DUT, n_start, n_ack, n_abort_run, n_abort_held, n_abort_idle,
+    $display("[provider_contract] %s: start=%0d ack=%0d abort(run/held/idle)=%0d/%0d/%0d late_ack=%0d latmin=%0d lat16+=%0d hold_max=%0d",
+             MOD, n_start, n_ack, n_abort_run, n_abort_held, n_abort_idle,
              n_late_ack, n_latmin, n_lat16, n_hold_max);
-    $display("[provider_contract] PASS (cdfg_prov_%s, %0d cycles, rules C1-C6 clean)", DUT, NCYC);
+    $display("[provider_contract] PASS (%s, %0d cycles, rules C1-C6 clean)", MOD, NCYC);
     $finish;
   end
 

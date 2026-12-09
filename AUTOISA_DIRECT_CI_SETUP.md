@@ -22,9 +22,9 @@ Expected output of the one command:
 |---|---|
 | `[1/5]` engine unit testbench | `[cdfg_tb] SUMMARY: 332 checks passed, 0 FAILED` |
 | `[2/5]` full core (cv32a65x) + CSV reports | five `SUCCESS` lines: `cvxif_mac`, `cvxif_delay`, `cvxif_cdfg_demo`, `autoisa_direct_ci_correctness`, `autoisa_direct_ci_overlap` |
-| `[3/5]` provider contract self-test (Phase 2) | `PASS (cdfg_prov_ref, 20000 cycles, rules C1-C6 clean)`, eight `mutation N  caught by Cx  ok`, `PASS (cdfg_prov_delay, 200000 cycles, rules C1-C6 clean)`, `PASS (cdfg_prov_demo, 200000 cycles, rules C1-C6 clean)`, `PASS (cdfg_prov_legacy, 200000 cycles, rules C1-C6 clean)`, `=== provider contract self-test: PASS ===` |
-| `[4/5]` CDFG configuration checks (Phase 2) | `cdfg_cfg_pkg.sv is up to date`, `[gen_cdfg_cfg test] 8 passed, 0 failed, 0 skipped`, `[cdfg_cfg_check] PASS: ... 0 failed`, `=== CDFG configuration checks: PASS ===` |
-| `[5/5]` engine equivalence (Phase 2) | three `seed N PASS: 300000 cycles, outputs identical, event traces identical`, ten `mutation ... rejected: ...  ok`, `=== engine equivalence: PASS ===` |
+| `[3/5]` provider contract self-test (Phase 2) | `PASS (cdfg_prov_ref, 20000 cycles, rules C1-C6 clean)`, eight `mutation N  caught by Cx  ok`, `PASS (cdfg_prov_delay, 200000 cycles, rules C1-C6 clean)`, `PASS (cdfg_prov_demo, 200000 cycles, rules C1-C6 clean)`, `PASS (cdfg_dispatch, 200000 cycles, rules C1-C6 clean)`, `=== provider contract self-test: PASS ===` |
+| `[4/5]` CDFG configuration checks (Phase 2) | `cdfg_cfg_pkg.sv is up to date`, `cdfg_prov_bank.sv is up to date`, `[gen_cdfg_cfg test] 10 passed, 0 failed, 0 skipped`, `[cdfg_cfg_check] PASS: ... 0 failed`, `=== CDFG configuration checks: PASS ===` |
+| `[5/5]` engine equivalence (Phase 2) | three `seed N PASS: 300000 cycles, outputs identical, event traces identical`, eleven `mutation ... rejected: ...  ok`, `=== engine equivalence: PASS ===` |
 | end | `ALL PHASE-1 VERIFICATION PASSED`, exit status 0 |
 
 Stage 2 rewrites `results/autoisa_direct_ci/*.csv`. They are deterministic, so

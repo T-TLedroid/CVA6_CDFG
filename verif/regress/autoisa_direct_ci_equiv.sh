@@ -9,14 +9,16 @@
 #   * every output of the two engines is identical in every cycle;
 #   * their event traces (ACCEPT / DISPAT / DONE / RESULT, with cycle numbers and
 #     engine_lat) are identical;
-#   * the provider contract holds on the new engine <-> provider boundary and
-#     on every inner provider (cdfg_prov_delay, cdfg_prov_demo; bound by the
-#     testbench);
+#   * the provider contract holds on the new engine <-> dispatcher boundary and
+#     on every provider behind the dispatcher (cdfg_prov_delay, cdfg_prov_demo;
+#     bound by the testbench);
 #   * coverage floors prove kills, commits and backpressure hit every job state.
 #
 # With --mutations (about 30 extra seconds; the regression command passes it) it
-# also proves the check has teeth: ten deliberately broken engines / providers
-# must each be rejected in the expected way.
+# also proves the check has teeth: eleven deliberately broken engines /
+# dispatchers / providers must each be rejected in the expected way. An expected
+# contract violation may name the checker that must catch it, e.g.
+# "CONTRACT VIOLATION C3 [cdfg_prov_demo]"; without a name any checker will do.
 #
 # Exit status 0 only if everything behaves as described.
 set -uo pipefail
@@ -36,11 +38,12 @@ PY="${PYTHON:-python3}"
 
 OBJDIR="${CDFG_EQUIV_OBJDIR:-$REPO/tools/cdfg_equiv_obj}"
 TBDIR="$REPO/verif/tb/cvxif_cdfg"
-# The RTL under test: the engine and its providers. A mutation edits a copy of
-# one of these files, named by its basename.
+# The RTL under test: the engine, its dispatcher and the providers. A mutation
+# edits a copy of one of these files, named by its basename.
 RTL=("$REPO/core/cvxif_example/cdfg_prov_delay.sv"
      "$REPO/core/cvxif_example/cdfg_prov_demo.sv"
-     "$REPO/core/cvxif_example/cdfg_prov_legacy.sv"
+     "$REPO/core/cvxif_example/cdfg_prov_bank.sv"
+     "$REPO/core/cvxif_example/cdfg_dispatch.sv"
      "$REPO/core/cvxif_example/cdfg_engine.sv")
 
 # build <objdir> <rtl.sv>...
@@ -63,7 +66,8 @@ run_seed() {
   local st=0
   { "$1/Vcdfg_engine_equiv_tb" +SEED="$2" > "$log" 2>&1 < /dev/null; st=$?; } 2> /dev/null
   if grep -q "CONTRACT VIOLATION" "$log"; then
-    VERDICT="$(grep -o "CONTRACT VIOLATION C[0-9]" "$log" | head -1)"
+    # rule and the checker that caught it, e.g. "CONTRACT VIOLATION C3 [cdfg_prov_demo]"
+    VERDICT="$(grep -o "CONTRACT VIOLATION C[0-9] \[[^]]*]" "$log" | head -1)"
   elif grep -q "EQUIV MISMATCH" "$log"; then
     VERDICT="EQUIV MISMATCH"
   elif [ $st -ne 0 ] || ! grep -q "cdfg_equiv\] PASS" "$log"; then
@@ -77,6 +81,13 @@ run_seed() {
   fi
   [ "$VERDICT" = "PASS" ] || return 1
   rm -f "$log"   # the passing trace is large and reproducible
+}
+
+# verdict_matches <verdict> <expected>: equal, or <expected> names only the rule
+# ("CONTRACT VIOLATION C2") and <verdict> adds the checker that caught it.
+verdict_matches() {
+  [ "$1" = "$2" ] && return 0
+  [[ "$2" != *"["* ]] && [ "${1%% \[*}" = "$2" ]
 }
 
 echo "=== AutoISA Direct-CI engine equivalence (refactored vs frozen Phase-1) ==="
@@ -116,8 +127,8 @@ EOF
     fi
     VERDICT="PASS"
     for s in $SEEDS; do run_seed "$MUTDIR/obj" "$s" || break; done
-    if [ "$VERDICT" = "$want" ]; then
-      printf "  mutation %-15s rejected: %s  ok\n" "$name" "$want"
+    if verdict_matches "$VERDICT" "$want"; then
+      printf "  mutation %-15s rejected: %s  ok\n" "$name" "$VERDICT"
     else
       printf "  mutation %-15s expected %s, got %s  FAILED\n" "$name" "$want" "$VERDICT"; rc=1
     fi
@@ -129,8 +140,9 @@ commit_carry|cdfg_engine.sv|EQUIV MISMATCH|rbuf_d.commit_seen = eng_d.commit_see
 operand_swap|cdfg_engine.sv|EQUIV MISMATCH|{q0_q.op_c, q0_q.op_b, q0_q.op_a}|{q0_q.op_c, q0_q.op_a, q0_q.op_b}
 late_done_delay|cdfg_prov_delay.sv|EQUIV MISMATCH|assign stage_done = (cnt_q <= 6'd1);|assign stage_done = (cnt_q == 6'd0);
 late_done_demo|cdfg_prov_demo.sv|EQUIV MISMATCH|assign stage_done = (cnt_q <= 6'd1);|assign stage_done = (cnt_q == 6'd0);
-ack_bcast_delay|cdfg_prov_legacy.sv|CONTRACT VIOLATION C3|assign d_ack   = ack_i   && !d_idle;|assign d_ack   = ack_i;
-ack_bcast_demo|cdfg_prov_legacy.sv|CONTRACT VIOLATION C3|assign m_ack   = ack_i   && !m_idle;|assign m_ack   = ack_i;
+start_route|cdfg_dispatch.sv|EQUIV MISMATCH|assign p_start[i] = start_ok && (idx_i == cdfg_idx_t'(i));|assign p_start[i] = start_ok && (idx_i != cdfg_idx_t'(i));
+ack_bcast_delay|cdfg_dispatch.sv|CONTRACT VIOLATION C3 [cdfg_prov_delay]|assign p_ack[i]   = ack_i   && !p_idle[i];|assign p_ack[i]   = ack_i   && (!p_idle[i] || i == CDFG_IDX_DELAY);
+ack_bcast_demo|cdfg_dispatch.sv|CONTRACT VIOLATION C3 [cdfg_prov_demo]|assign p_ack[i]   = ack_i   && !p_idle[i];|assign p_ack[i]   = ack_i   && (!p_idle[i] || i == CDFG_IDX_CDFG_DEMO);
 trace_done|cdfg_engine.sv|TRACE MISMATCH|assign trace_done = eng_q.valid && prov_done && !eng_kill && !done_traced_q;|assign trace_done = eng_q.valid && prov_done && !done_traced_q;
 MUTATIONS
 fi

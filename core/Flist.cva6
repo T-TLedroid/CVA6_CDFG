@@ -111,7 +111,8 @@ ${CVA6_REPO_DIR}/core/cvxif_example/compressed_instr_decoder.sv
 ${CVA6_REPO_DIR}/core/cvxif_example/copro_alu.sv
 ${CVA6_REPO_DIR}/core/cvxif_example/cdfg_prov_delay.sv
 ${CVA6_REPO_DIR}/core/cvxif_example/cdfg_prov_demo.sv
-${CVA6_REPO_DIR}/core/cvxif_example/cdfg_prov_legacy.sv
+${CVA6_REPO_DIR}/core/cvxif_example/cdfg_prov_bank.sv
+${CVA6_REPO_DIR}/core/cvxif_example/cdfg_dispatch.sv
 ${CVA6_REPO_DIR}/core/cvxif_example/cdfg_engine.sv
 
 // Common Cells

@@ -5,8 +5,9 @@
 #     python3 util/gen_cdfg_cfg.py            # rewrite the generated files
 #     python3 util/gen_cdfg_cfg.py --check    # fail if they are stale
 #
-# turns this file into core/cvxif_example/include/cdfg_cfg_pkg.sv. Never edit the
-# generated package by hand. Plan and status: AUTOISA_DIRECT_CI_PHASE2_PLAN.md.
+# turns this file into core/cvxif_example/include/cdfg_cfg_pkg.sv (table, decoder)
+# and core/cvxif_example/cdfg_prov_bank.sv (provider instances). Never edit the
+# generated files by hand. Plan and status: AUTOISA_DIRECT_CI_PHASE2_PLAN.md.
 #
 # ---------------------------------------------------------------------------
 # Encoding of the CDFG class (one major opcode, cdfg_id in funct3)
@@ -35,7 +36,9 @@
 #   name          lower_snake_case; NAME (upper case) is what the event trace prints.
 #   mnemonic      assembler macro name.
 #   provider      SystemVerilog module implementing the provider contract
-#                 (AUTOISA_DIRECT_CI_PROVIDER_CONTRACT.md).
+#                 (AUTOISA_DIRECT_CI_PROVIDER_CONTRACT.md), declared in
+#                 core/cvxif_example/<provider>.sv (the generator checks this).
+#                 The generated bank instantiates it once, at the CDFG's index.
 #   operands      register operands in order, each {reg: rs1|rs2|rs3, name: ...}.
 #                 The provider sees them at operands_i[0..2] = rs1, rs2, rs3.
 #   params        named fields packed LSB-first into the parameter field.

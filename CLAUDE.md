@@ -94,8 +94,10 @@ make clean
 # configuration checks, engine equivalence against the frozen Phase-1 engine. ~2.5 min.
 bash verif/regress/run_autoisa_direct_ci_all.sh
 
-# CDFG table -> generated package. Edit config/cdfg/cdfg_table.yaml, never the package.
+# CDFG table -> generated files. Edit config/cdfg/cdfg_table.yaml, never the generated
+# cdfg_cfg_pkg.sv or cdfg_prov_bank.sv.
 python3 util/gen_cdfg_cfg.py            # rewrites core/cvxif_example/include/cdfg_cfg_pkg.sv
+                                        # and core/cvxif_example/cdfg_prov_bank.sv
 python3 util/gen_cdfg_cfg.py --list     # ids, providers, .insn line per CDFG
 ```
 
@@ -104,7 +106,9 @@ It must stay green after every change to `core/cvxif_example/`, and
 unless a change is meant to alter timing. `verif/tb/cvxif_cdfg/cdfg_engine_phase1_ref.sv` is
 the frozen Phase-1 engine the equivalence stage compares against; never edit it. Since Phase 2
 step 3 the engine (`cdfg_engine.sv`) holds no datapath: computation lives in providers
-(`cdfg_prov_*.sv`) behind the provider contract. Documents:
+(`cdfg_prov_*.sv`) behind the provider contract. Since step 6 the engine carries the CDFG
+table index from `cdfg_decode()`, and `cdfg_dispatch.sv` starts the provider at that index
+(instances generated into `cdfg_prov_bank.sv`). Documents:
 
 - `AUTOISA_DIRECT_CI_TUTORIAL.md` (spec), `AUTOISA_DIRECT_CI_DESIGN.md`, `AUTOISA_DIRECT_CI_RESULTS.md` — Phase 1
 - `AUTOISA_DIRECT_CI_PHASE2_PLAN.md` — Phase 2 plan and current status (configuration-driven CDFG providers)

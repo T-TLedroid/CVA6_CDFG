@@ -3,7 +3,8 @@
 # autoisa_direct_ci_cfg.sh -- checks of the CDFG configuration table
 # (config/cdfg/cdfg_table.yaml) and its generator (util/gen_cdfg_cfg.py).
 #
-#   1. the committed core/cvxif_example/include/cdfg_cfg_pkg.sv is exactly what
+#   1. the committed core/cvxif_example/include/cdfg_cfg_pkg.sv and
+#      core/cvxif_example/cdfg_prov_bank.sv are exactly what
 #      the generator produces from the YAML table;
 #   2. generator tests: derived encodings, one negative case per validation
 #      rule, assembler round trip of the .insn templates and of the Phase-1
@@ -50,7 +51,7 @@ build_and_run() {
 echo "=== AutoISA Direct-CI CDFG configuration checks ==="
 rc=0
 
-echo "--- generated package is up to date ---"
+echo "--- generated package and provider bank are up to date ---"
 "$PY" util/gen_cdfg_cfg.py --check || rc=1
 
 echo "--- generator tests ---"

@@ -5,10 +5,12 @@
 > Reference provider (template): `verif/tb/cvxif_cdfg/cdfg_prov_ref.sv`.
 > Self-test: `bash verif/regress/autoisa_direct_ci_provider_contract.sh`; it also runs as stage
 > `[3/5]` of `verif/regress/run_autoisa_direct_ci_all.sh`.
-> Status (2026-12-04): the engine drives a provider through this contract (plan step 3, §5).
-> That provider is the transitional `core/cvxif_example/cdfg_prov_legacy.sv`. Since plan
-> step 5 it only selects, by opcode, between `cdfg_prov_delay.sv` (`cus_delay`) and
-> `cdfg_prov_demo.sv` (`cus_cdfg_demo`); step 6 replaces it with the generated dispatcher.
+> Status (2026-12-09): the engine drives a provider through this contract (plan step 3, §5).
+> Since plan step 6 that provider is `core/cvxif_example/cdfg_dispatch.sv`, which presents
+> every CDFG's provider as one: it starts the provider of the job's table index and routes
+> `ack_i` / `abort_i` to the provider holding the job. The provider instances, one per CDFG
+> (`cdfg_prov_delay` for `cus_delay`, `cdfg_prov_demo` for `cus_cdfg_demo`), are generated
+> from `config/cdfg/cdfg_table.yaml` into `core/cvxif_example/cdfg_prov_bank.sv`.
 
 A **provider** is the RTL that computes one CDFG. The shared engine owns everything
 else (queue, dispatch, commit/kill, result buffer, tracing, job identity). This
@@ -89,7 +91,7 @@ Additional provider obligations (not mechanically checkable at the port level):
 | Contract signal | Engine-side source |
 |---|---|
 | `start_i` | `prov_start = eng_take_run`: the cycle a live queue head is dispatched (engine slot and result buffer free, head not killed). |
-| `operands_i`, `params_i` | Taken from the queue head (`q0_q`) in that same cycle; the engine does not keep them afterwards. |
+| `operands_i`, `params_i` | Taken from the queue head (`q0_q`) in that same cycle; the engine does not keep them afterwards. `params_i` is the instruction's parameter field as `cdfg_cfg_pkg::cdfg_decode()` masked it; neither the engine nor the dispatcher masks it again. The dispatcher also takes the job's table index (`idx_i`, outside the contract) in this cycle. |
 | `abort_i` | `prov_abort = eng_kill`: a kill on the commit interface matches the job in the engine slot. `eng_kill` contains `eng_q.valid`. |
 | `ack_i` | `prov_ack = eng_q.valid && prov_done && !eng_kill && bbuf_free`: the result is written into the result buffer on this edge. Kill wins over done in the same cycle. |
 
@@ -114,8 +116,9 @@ What the refactor changed and what it preserved:
   at the first done cycle. A late `ack_i` therefore cannot be produced through the engine,
   with any stimulus; providers are tested against it in the contract testbench (§6). Do not
   relax dispatch to make it reachable: that would change timing.
-- Still to do in step 7: the `ACCEPT` trace prints `opcode_i.name()`. With the single
-  `CDFG` opcode class it must print `cdfg_cfg_pkg::cdfg_name(id)`, or the CSVs lose parity.
+- Since step 6 the `ACCEPT` trace prints `cdfg_cfg_pkg::cdfg_name(id)` instead of the
+  Phase-1 opcode name. The generated names equal the opcode names (`DELAY`, `CDFG_DEMO`),
+  so the CSVs did not change.
 
 ## 6. Verifying a provider
 
@@ -127,11 +130,13 @@ What the refactor changed and what it preserved:
    (`cdfg_engine_equiv_tb.sv`) both instantiate it on the engine-provider boundary through
    hierarchical references (`dut.prov_start`, ...), so an engine that breaks the contract
    fails as a `CONTRACT VIOLATION` instead of a hang or a silent difference. They also
-   `bind` one to every inner provider module (`cdfg_prov_delay`, `cdfg_prov_demo`). The selection
-   logic in front of the providers can break a provider's contract without anything
-   showing at the engine boundary, for example by acking a provider that is idle.
+   `bind` one to every provider module (`cdfg_prov_delay`, `cdfg_prov_demo`), and so does the
+   contract testbench. The dispatcher in front of the providers can break a provider's
+   contract without anything showing at the engine boundary, for example by acking a
+   provider that is idle; the equivalence mutations `ack_bcast_delay` / `ack_bcast_demo`
+   prove that the bound checker of that provider catches it.
 2. Drive it with a protocol-legal engine model. `cdfg_provider_contract_tb.sv` does this
-   for every provider in one build (`+DUT=ref`, `+DUT=legacy`, `+DUT=delay`, `+DUT=demo`): random start / late ack /
+   for every provider in one build (`+DUT=ref`, `+DUT=delay`, `+DUT=demo`, `+DUT=dispatch`): random start / late ack /
    abort in every state, scrambled operands, a scoreboard for result and exact latency,
    and a coverage floor. Adding a provider means an instance, an entry in the output mux
    and its reference model (`model_latency()` / `model_result()` / `model_status()`).

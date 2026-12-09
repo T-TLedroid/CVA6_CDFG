@@ -42,9 +42,9 @@
 //   cdfg_id    -- stable CDFG id; names the job in the ACCEPT trace
 //   cdfg_param -- the instruction's parameter field, already masked by the
 //                 decoder; passed to the provider untouched.
-// The provider is cdfg_prov_legacy for now: it selects, by cdfg_idx, between
-// cdfg_prov_delay (cus_delay) and cdfg_prov_demo (cus_cdfg_demo). The generated,
-// table-driven dispatcher replaces it later in Phase-2 step 6.
+// The provider seen by the engine is cdfg_dispatch: it starts the provider of
+// the job's cdfg_idx (one instance per table entry, generated into
+// cdfg_prov_bank.sv) and routes ack / abort to the provider holding the job.
 //
 // In the real CVA6 core the CV-X-IF commit transaction is driven at issue time
 // (commit_kill is always 0 there), so a job sees its commit the same cycle it is
@@ -250,7 +250,7 @@ module cdfg_engine
   assign prov_abort = eng_kill;
   assign prov_ack   = eng_q.valid && prov_done && !eng_kill && bbuf_free;
 
-  cdfg_prov_legacy #(
+  cdfg_dispatch #(
       .XLEN    (XLEN),
       .PARAM_W (CdfgParamWidth),
       .STATUS_W(1)

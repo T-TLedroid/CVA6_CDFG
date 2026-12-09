@@ -94,7 +94,7 @@ module cdfg_tb (
   );
 
   // Provider contract on every inner provider as well: an ack or abort that the
-  // selection logic sends to the wrong provider is invisible at the boundary
+  // dispatcher (cdfg_dispatch) sends to the wrong provider is invisible at the boundary
   // above, but breaks the contract of the provider that receives it. bind
   // follows the module wherever it is instantiated.
   bind cdfg_prov_delay cdfg_provider_checker #(
