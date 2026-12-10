@@ -1,0 +1,13 @@
+op,lat,engine_lat,queue_wait,end_to_end,n
+DELAY,2,4,1,6,1
+VARMUL,0,24,6,31,1
+CDFG_DEMO,0,3,31,35,1
+DELAY,2,4,1,6,1
+DELAY,2,4,1,6,1
+VARMUL,0,10,1,12,1
+VARMUL,0,13,1,15,1
+DELAY,2,4,1,6,1
+# aggregated (op,lat,mean_engine_lat,n)
+# CDFG_DEMO,0,3.0,2
+# DELAY,2,4.0,4
+# VARMUL,0,16.0,84

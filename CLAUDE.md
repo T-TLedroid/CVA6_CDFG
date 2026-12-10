@@ -89,11 +89,11 @@ make clean
 ### AutoISA Direct-CI (CV-X-IF CDFG engine)
 
 ```bash
-# The one regression command: engine unit TB (332 checks), 7 full-core tests on cv32a65x
+# The one regression command: engine unit TB (332 checks), 9 full-core tests on cv32a65x
 # with CSV reports, and the Phase-2 stages: provider contract self-test, CDFG
 # configuration checks, engine equivalence against the frozen Phase-1 engine, and the
 # timing check (every provider and the engine at most 0.9 of the core multiplier's
-# worst path; needs Yosys + Nangate45 in tools/). ~2.5 min, ~3.5 min when the core is rebuilt.
+# worst path; needs Yosys + Nangate45 in tools/). ~3 min, ~4 min when the core is rebuilt.
 bash verif/regress/run_autoisa_direct_ci_all.sh
 
 # CDFG table -> generated files. Edit config/cdfg/cdfg_table.yaml, never the generated

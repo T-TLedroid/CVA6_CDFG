@@ -97,7 +97,7 @@ u.derive_config(sys.argv[2], sys.argv[3], [("*CoproType", "config_pkg::COPRO_EXA
 PAIRS32="cvxif_add_nop cvxif_full cvxif_mac cvxif_delay cvxif_cdfg_demo
          autoisa_direct_ci_correctness autoisa_direct_ci_overlap cvxif_cycle_count
          cvxif_cpi_diff cvxif_add_curve cvxif_frontend_probe"
-P2ONLY32="cvxif_cdfg_class cvxif_cdfg_class_illegal"
+P2ONLY32="cvxif_cdfg_class cvxif_cdfg_class_illegal cvxif_cdfg_varmul autoisa_direct_ci_varmul"
 CANARY32="cvxif_cdfg_class"                   # must fail on Phase 1: it cannot decode the class
 PAIRS64="cvxif_add_nop cvxif_delay autoisa_direct_ci_correctness autoisa_direct_ci_overlap"
 

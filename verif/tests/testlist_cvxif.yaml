@@ -70,6 +70,19 @@ testlist:
     iterations: 1
     asm_tests: <path_var>/custom/cv_xif/cvxif_cdfg_class_illegal.S
 
+  # cus_varmul (CDFG id 3, Phase-2 step 9): directed cases, each checked, whose
+  # measured latencies util/test_gen_cdfg_cfg.py compares with the table; and
+  # randomized values against a C reference.
+  - test: cvxif_cdfg_varmul
+    <<: *common_test_config_lgcc
+    iterations: 1
+    asm_tests: <path_var>/custom/cv_xif/cvxif_cdfg_varmul.S
+
+  - test: autoisa_direct_ci_varmul
+    <<: *common_test_config_lgcc
+    iterations: 1
+    asm_tests: <path_var>/custom/cv_xif/autoisa_direct_ci_varmul.c
+
   # Reproducer of the rs3 gating fault (AUTOISA_DIRECT_CI_DESIGN.md §5): fails on
   # cv32a65x until it is fixed, passes on cv32a60x. Disabled so that runs of the
   # whole list stay green; set iterations to 1 to run it, e.g. with

@@ -20,6 +20,7 @@ by verif/regress/autoisa_direct_ci_cfg.sh --mutations, which requires the
 SystemVerilog consistency check (cdfg_cfg_check_tb.sv) to reject each one.
 """
 
+import collections
 import contextlib
 import copy
 import csv
@@ -514,10 +515,92 @@ def test_latency_matches_measured_csv():
     return f"{rows} measured rows, {len(seen)} (cdfg, lat_sel) points"
 
 
+# A CDFG whose latency names an operand needs a directed full-core test whose
+# VEC* lines give each job's operands: name -> (test source, events CSV).
+DATA_DEPENDENT_TESTS = {
+    "varmul": (os.path.join(REPO, "verif", "tests", "custom", "cv_xif", "cvxif_cdfg_varmul.S"),
+               "varmul_events.csv"),
+}
+# "    VEC_DEPA  81, 0x00000321, 0x00f00f00, 0xef1eef00": macro, case, operands..., result
+_VEC_RE = re.compile(r"^\s*VEC\w*\s+(\d+)((?:\s*,\s*[^,\s]+)+)\s*$")
+
+
+def _vec_lines(path, nops, insn):
+    """(case, operands, result) of every VEC* line of a directed test, in order.
+    Fails if the instruction macro insn is used anywhere but inside a .macro."""
+    out, in_macro = [], False
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            s = line.split("#")[0].strip()
+            if s.startswith(".macro"):
+                in_macro = True
+            elif s.startswith(".endm"):
+                in_macro = False
+            elif not in_macro:
+                assert s.split()[:1] != [insn], \
+                    f"{os.path.basename(path)}: {insn} outside a VEC* macro: {line!r}"
+                m = _VEC_RE.match(s)
+                if m:
+                    vals = [int(x, 0) & 0xFFFFFFFF for x in m.group(2).split(",")[1:]]
+                    out.append((int(m.group(1)), vals[:nops], vals[nops]))
+    return out
+
+
+def test_data_dependent_latency_matches_measured_csv():
+    """Every job of a CDFG whose latency names an operand took the table's latency
+    for its operands, and the directed test's expected results match the table's
+    reference.
+
+    The CSVs carry no operands, so they come from the directed test: each job is
+    issued by one VEC* line, in program order, so the i-th job of the CDFG in the
+    events CSV belongs to the i-th line. A DONE row carries no op and the core
+    reuses transaction ids, so each DONE is matched to the oldest open ACCEPT of
+    its id."""
+    table = g.validate(raw_table())
+    dd = [c for c in table["cdfgs"] if _data_dependent(c)]
+    if not dd:
+        raise Skip("no CDFG has a data-dependent latency")
+    missing = [c["name"] for c in dd if c["name"] not in DATA_DEPENDENT_TESTS]
+    assert not missing, f"no directed test with VEC lines for {missing}"
+    summary = []
+    for c in dd:
+        src, csv_name = DATA_DEPENDENT_TESTS[c["name"]]
+        events = os.path.join(RESULTS_DIR, csv_name)
+        if not os.path.exists(events):
+            raise Skip(f"no {csv_name} in {RESULTS_DIR}")
+        trace = c["name"].upper()
+        open_jobs = collections.defaultdict(collections.deque)   # id -> ops accepted
+        n_accept, lats = 0, []
+        with open(events, newline="", encoding="utf-8") as f:
+            for row in csv.DictReader(f):
+                if row["event"] == "ACCEPT":
+                    open_jobs[row["id"]].append(row["op"])
+                    n_accept += row["op"] == trace
+                elif row["event"] == "DONE":
+                    assert open_jobs[row["id"]], f"{csv_name}: DONE without ACCEPT: {row}"
+                    if open_jobs[row["id"]].popleft() == trace:
+                        lats.append(int(row["engine_lat"]))
+        assert not any(open_jobs.values()), f"{csv_name}: jobs without a DONE"
+        vecs = _vec_lines(src, len(c["operands"]), c["mnemonic"] + "_cls")
+        assert n_accept == len(lats) == len(vecs), \
+            f"{c['name']}: {n_accept} accepts, {len(lats)} done, {len(vecs)} VEC lines"
+        names = [op["name"] for op in c["operands"]]
+        for (case, ops, result), lat in zip(vecs, lats):
+            env = dict(zip(names, ops))
+            ref = g.eval_expr(c["reference"], env, xlen=32)
+            assert result == ref, (c["name"], case, [hex(v) for v in ops], hex(result), hex(ref))
+            want = g.eval_expr(c["latency"], env, xlen=32)
+            assert lat == want, (c["name"], case, [hex(v) for v in ops], lat, want)
+        summary.append(f"{c['name']}: {len(lats)} jobs, latencies {min(lats)}..{max(lats)}"
+                       f" ({len(set(lats))} distinct)")
+    return "; ".join(summary)
+
+
 TESTS = [test_table_values, test_generated_file_is_current, test_provider_bank,
          test_provider_files, test_negative_cases, test_mutations_are_valid_and_distinct,
          test_expressions, test_insn_templates_assemble, test_legacy_macros_assemble,
-         test_class_macros_assemble, test_latency_matches_measured_csv]
+         test_class_macros_assemble, test_latency_matches_measured_csv,
+         test_data_dependent_latency_matches_measured_csv]
 
 
 def main(argv):

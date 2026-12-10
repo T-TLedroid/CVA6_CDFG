@@ -21,7 +21,7 @@
 | 8 Regression gate | **Done** (2026-12-10) | Plan in §4.2. `autoisa_direct_ci_phase1_diff.sh` runs the same CV-X-IF tests on the Phase-1 and the Phase-2 RTL, on cv32a60x, cv32a65x and `cv64a6_imafdc_sv39_copro` (the 64-bit default builds no coprocessor; §4.2 correction): 21/21 pairs identical, the class tests pass, the Phase-1 canary fails; 26/26 after the follow-ups (two upstream tests ported). Not part of the one command. Evidence below; the rs3 fault is confirmed (§6 risk 3) |
 | Cleanup after step 8 | **Done** (2026-12-10) | Docs and test tooling, no behaviour change: the orphan `events.csv` / `latency.csv` removed, stage 2 writes to a fixed output directory, the step-8 rs3 note corrected, two engine comments. Evidence below |
 | Decode-path timing (after step 8) | **Done** (2026-12-10) | Report only: the coprocessor's issue path back to the core, `cdfg_decode()` -> `issue_ready`, 0.37 ns (0.22 of the core multiplier) with the 2-entry table; closes the timing README's step-7 item. Evidence below |
-| 9 Variable-latency provider | **In progress** (2026-12-10): 9a, 9b, 9c done | §4.3; decisions 12-14 in §7. Evidence below |
+| 9 Variable-latency provider | **In progress** (2026-12-10): 9a-9d done | §4.3; decisions 12-14 in §7. Evidence below |
 | 10-15 | Not started | |
 
 **Evidence for step 3** (the refactor is required to change nothing observable):
@@ -418,6 +418,41 @@ step 9).
   identical, both canaries fail on Phase 1, and `summary.txt` is byte-identical to the run
   verified at step 8. The 64-bit target (`cv64a6_imafdc_sv39_copro`) now builds the provider
   at XLEN 64; no test there issues it (NMADD goes to the FPU on that core).
+
+**Evidence for step 9d** (full-core tests of varmul and the data-dependent latency check).
+- `verif/tests/custom/cv_xif/cvxif_cdfg_varmul.S`: 84 cases, every result checked. b = 0 and 1;
+  b = 2^k for k = 1..31 (latencies 2..32); b = 2^k - 1 for k = 2..32; mixed values; rs1 and rs2
+  from a load just before; rs1 and rs2 the pending result of a `cus_delay_cls`; a dependent
+  delay -> varmul -> demo chain; delay, varmul and demo queued back to back. Each case is one
+  `VEC*` line carrying a, b and the product written out; no `cus_varmul_cls` outside those
+  macros. `SUCCESS` after 2,794 cycles; 90 `ACCEPT` (84 varmul, 4 delay, 2 demo), equal to the
+  class-encoded instructions in the commit trace.
+- `autoisa_direct_ci_varmul.c`: 2 directed and 165 randomized vectors against the C reference
+  `a * b`. The plan said b's bit length "drawn uniformly"; instead every length 0..32 gets five
+  vectors (random bits below the top one, random a), so no latency can be missed. `SUCCESS`
+  after 18,339 cycles; 167 `ACCEPT`, equal to the retired instructions.
+- Both tests in `testlist_cvxif.yaml`, in stage 2 (`TESTS`, now nine) and in the differential's
+  `P2ONLY32`. New baseline files `varmul_events.csv` (360 rows) and `varmul_latency.csv`, the
+  same byte for byte on a second run; the seven existing CSVs unchanged.
+- `test_data_dependent_latency_matches_measured_csv` (generator tests: 12): pairs the i-th
+  VARMUL job of `varmul_events.csv` with the i-th `VEC*` line, matching each DONE to the
+  oldest open ACCEPT of its id. It checks the counts (84 = 84 = 84), every product against
+  the table's `reference`, and every measured `engine_lat` against the table's `latency`:
+  84 jobs, latencies 1..32, all 32 values present.
+- Found on the way, fixed in `cdfg_events_to_csv.py`: the testbench prints its end-of-run
+  message (`ariane_tb.cpp`, stderr) into the same log as the `[cdfg]` lines (stdout,
+  block-buffered). Once a test prints more than one buffer of events, the message lands at
+  the last flush point, possibly inside an event line:
+  `[cdfg] DONE cyc=2610 id=3 engine_<elf> *** SUCCESS *** ...`, then `lat=4` on the next line.
+  The converter dropped that `engine_lat`, and the per-job row kept the previous job's 28.
+  `test_latency_matches_measured_csv` caught it as `DELAY,2,28`. The converter now joins such
+  a line again: it takes the longest start that, with the next line, forms a complete event
+  line, and stops with an error if a split event line cannot be joined. Three logs had a split
+  (`cvxif_cdfg_varmul`, and `autoisa_direct_ci_correctness` / `autoisa_direct_ci_varmul`,
+  which produce no CSV). After the fix every log gives as many events as it has `[cdfg]`
+  markers, and the existing CSVs are byte-identical. The message cannot be moved at its source
+  without changing `corev_apu/` or `verif/sim/`, which the differential's precondition
+  covers.
 
 **State of the RTL.** Changed: `core/cvxif_example/cdfg_engine.sv` (lifecycle only since
 step 3; since step 6 the queue holds the table index and parameter field instead of the

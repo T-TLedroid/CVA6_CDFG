@@ -9,7 +9,7 @@
 #      queue-full, randomized correctness -- engine driven directly);
 #   2. the directed + randomized + overlap tests through the full CVA6 core,
 #      built with event instrumentation;
-#   3. produces the {delay,cdfg,class}_{events,latency}.csv and overlap.csv
+#   3. produces the {delay,cdfg,class,varmul}_{events,latency}.csv and overlap.csv
 #      reports in results/autoisa_direct_ci/;
 #   4. the Phase-2 CDFG provider contract self-test (legal run + mutations,
 #      AUTOISA_DIRECT_CI_PROVIDER_CONTRACT.md);

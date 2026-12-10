@@ -37,6 +37,46 @@ EV_RE = re.compile(
     r"(?:\s+rd=(\d+))?(?:\s+op=(\w+))?(?:\s+lat=(\d+))?(?:\s+engine_lat=(\d+))?"
 )
 MEM_RE = re.compile(r"mem\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)")
+# A complete event line, nothing else on it.
+EV_FULL_RE = re.compile(
+    r"\[cdfg\]\s+(?:ACCEPT|DISPAT|DONE|RESULT)\s+cyc=\d+\s+id=\d+"
+    r"(?:\s+rd=\d+\s+op=\w+\s+lat=\d+)?(?:\s+engine_lat=\d+)?\s*")
+# The testbench's end-of-run message (corev_apu/tb/ariane_tb.cpp, on stderr):
+# "<elf> *** SUCCESS *** (tohost = 0) after N cycles". The [cdfg] lines go to
+# stdout, which is block-buffered into the same log, so once a test prints more
+# than one buffer of them the message lands wherever the last flush stopped,
+# possibly inside an event line: "...engine_<elf> *** SUCCESS *** ...\nlat=4".
+TB_MSG_RE = re.compile(r" \*\*\* (?:SUCCESS|FAILED) \*\*\* \(tohost = [^)]*\) after \d+ cycles\s*$")
+
+
+def _log_lines(log_path):
+    """The log's lines, with an event line that the end-of-run message split in
+    two joined again. The part before the message is the event's start followed
+    by the elf path; the next line is the event's end. The event is the longest
+    start that, with that end, forms a complete event line."""
+    with open(log_path, errors="replace") as f:
+        lines = f.read().split("\n")
+    out, i = [], 0
+    while i < len(lines):
+        line = lines[i]
+        m = TB_MSG_RE.search(line)
+        if m:
+            head = line[:m.start()]            # [event start] + elf path
+            nxt = lines[i + 1] if i + 1 < len(lines) else ""
+            for k in range(len(head), -1, -1):
+                if EV_FULL_RE.fullmatch(head[:k] + nxt):
+                    out.append(head[:k] + nxt)
+                    i += 2
+                    break
+            else:
+                if head.startswith("["):
+                    raise ValueError(f"{log_path}:{i + 1}: cannot rejoin the event line "
+                                     f"split by the end-of-run message: {line!r} / {nxt!r}")
+                i += 1                         # the message on a line of its own
+            continue
+        out.append(line)
+        i += 1
+    return out
 
 
 def parse_events(log_path):
@@ -47,33 +87,32 @@ def parse_events(log_path):
     """
     events = []
     jobs = defaultdict(dict)
-    with open(log_path, errors="replace") as f:
-        for line in f:
-            m = EV_RE.search(line)
-            if not m:
-                continue
-            ev, cyc, jid, rd, op, lat, elat = m.groups()
-            row = {
-                "event": ev,
-                "cycle": int(cyc),
-                "id": int(jid),
-                "rd": rd if rd else "",
-                "op": op if op else "",
-                "lat": lat if lat else "",
-                "engine_lat": elat if elat else "",
-            }
-            events.append(row)
-            key = {"ACCEPT": "accept", "DISPAT": "dispat",
-                   "DONE": "done", "RESULT": "result"}[ev]
-            jobs[int(jid)][key] = int(cyc)
-            if op:
-                jobs[int(jid)]["op"] = op
-            if lat is not None:
-                jobs[int(jid)]["lat"] = int(lat)
-            if elat is not None:
-                jobs[int(jid)]["engine_lat"] = int(elat)
-            if rd:
-                jobs[int(jid)]["rd"] = int(rd)
+    for line in _log_lines(log_path):
+        m = EV_RE.search(line)
+        if not m:
+            continue
+        ev, cyc, jid, rd, op, lat, elat = m.groups()
+        row = {
+            "event": ev,
+            "cycle": int(cyc),
+            "id": int(jid),
+            "rd": rd if rd else "",
+            "op": op if op else "",
+            "lat": lat if lat else "",
+            "engine_lat": elat if elat else "",
+        }
+        events.append(row)
+        key = {"ACCEPT": "accept", "DISPAT": "dispat",
+               "DONE": "done", "RESULT": "result"}[ev]
+        jobs[int(jid)][key] = int(cyc)
+        if op:
+            jobs[int(jid)]["op"] = op
+        if lat is not None:
+            jobs[int(jid)]["lat"] = int(lat)
+        if elat is not None:
+            jobs[int(jid)]["engine_lat"] = int(elat)
+        if rd:
+            jobs[int(jid)]["rd"] = int(rd)
     return events, jobs
 
 
