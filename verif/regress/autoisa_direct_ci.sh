@@ -7,7 +7,8 @@
 # class_latency.csv; cvxif_cdfg_class_illegal: rejected encodings).
 #
 # Built with +define+CDFG_EVENT_TRACE so cdfg_engine.sv prints the per-job event
-# lines that cdfg_events_to_csv.py turns into events.csv / latency.csv.
+# lines that cdfg_events_to_csv.py turns into <test>_events.csv /
+# <test>_latency.csv (delay_, cdfg_, class_) and overlap.csv.
 set -o pipefail
 
 [ -n "${RISCV:-}" ] || { echo "Error: RISCV variable undefined (activate the venv: source .venv/bin/activate -- see AUTOISA_DIRECT_CI_SETUP.md)"; exit 1; }
@@ -23,6 +24,11 @@ source verif/sim/setup-env.sh >/dev/null 2>&1
 
 DV_OPTS="--issrun_opts=+debug_disable=1+UVM_VERBOSITY=$UVM_VERBOSITY"
 TESTS="cvxif_mac cvxif_delay cvxif_cdfg_demo autoisa_direct_ci_correctness autoisa_direct_ci_overlap cvxif_cdfg_class cvxif_cdfg_class_illegal"
+# A fixed output directory (git-ignored by verif/.gitignore "sim/out_*"). The
+# script used to take the most recently modified out_*/veri-testharness_sim,
+# which a manual "cva6.py -o out_<name>" run could make point elsewhere.
+OUTDIR=out_autoisa_direct_ci
+D="$OUTDIR/veri-testharness_sim"
 
 echo "=== AutoISA Direct-CI: directed + randomized + overlap (target cv32a65x) ==="
 cd verif/sim
@@ -32,9 +38,8 @@ trap 'rm -f "$STAMP"' EXIT
 for T in $TESTS; do
   touch "$STAMP"
   python3 cva6.py --testlist=../tests/testlist_cvxif.yaml --test "$T" \
-      --iss_yaml cva6.yaml --target cv32a65x --iss=$DV_SIMULATORS \
+      --iss_yaml cva6.yaml --target cv32a65x --iss=$DV_SIMULATORS -o "$OUTDIR" \
       --isscomp_opts="+define+CDFG_EVENT_TRACE" $DV_OPTS >/dev/null 2>&1 || true
-  D=$(ls -td out_*/veri-testharness_sim 2>/dev/null | head -1)
   L="$D/$T.cv32a65x.log.iss"
   M=""
   # Only a log written by this run counts: a test that fails to build never
@@ -50,23 +55,22 @@ for T in $TESTS; do
   printf "  %-32s %s\n" "$T" "$M"
   [ "$M" = "SUCCESS" ] || rc=1
 done
-DD=$(ls -td out_*/veri-testharness_sim | head -1)
 cd "$REPO"
 
 echo "=== generating CSV reports -> results/autoisa_direct_ci/ ==="
 python3 verif/tests/custom/cv_xif/cdfg_events_to_csv.py events \
-    "$REPO/verif/sim/$DD/cvxif_delay.cv32a65x.log.iss" \
+    "$REPO/verif/sim/$D/cvxif_delay.cv32a65x.log.iss" \
     delay_events.csv delay_latency.csv
 python3 verif/tests/custom/cv_xif/cdfg_events_to_csv.py events \
-    "$REPO/verif/sim/$DD/cvxif_cdfg_demo.cv32a65x.log.iss" \
+    "$REPO/verif/sim/$D/cvxif_cdfg_demo.cv32a65x.log.iss" \
     cdfg_events.csv cdfg_latency.csv
 python3 verif/tests/custom/cv_xif/cdfg_events_to_csv.py events \
-    "$REPO/verif/sim/$DD/cvxif_cdfg_class.cv32a65x.log.iss" \
+    "$REPO/verif/sim/$D/cvxif_cdfg_class.cv32a65x.log.iss" \
     class_events.csv class_latency.csv
-O=$(ls -t verif/sim/out_*/directed_tests/autoisa_direct_ci_overlap.o 2>/dev/null | head -1)
-if [ -n "$O" ]; then
+O="verif/sim/$OUTDIR/directed_tests/autoisa_direct_ci_overlap.o"
+if [ -f "$O" ]; then
   python3 verif/tests/custom/cv_xif/cdfg_events_to_csv.py overlap "$O" \
-      "$REPO/verif/sim/$DD/autoisa_direct_ci_overlap.cv32a65x.log"
+      "$REPO/verif/sim/$D/autoisa_direct_ci_overlap.cv32a65x.log"
 fi
 
 echo "=== done (rc=$rc) ==="

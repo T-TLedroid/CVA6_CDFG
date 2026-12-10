@@ -107,7 +107,7 @@ python3 util/gen_cdfg_cfg.py --list     # ids, providers, .insn line per CDFG
 python3 pd/cdfg_timing/cdfg_timing.py
 python3 pd/cdfg_timing/cdfg_timing.py --max-ratio 0.9   # the regression's check; exit 1 if over
 
-# Phase-1 vs Phase-2 differential (step 8; not in the default run, ~12-13 min, 6 core builds):
+# Phase-1 vs Phase-2 differential (step 8; not in the default run, ~12-14 min, 6 core builds):
 # every buildable CV-X-IF test on the Phase-1 RTL (2d1b07e68) and the working tree, on
 # cv32a60x, cv32a65x and cv64a6_imafdc_sv39_copro (64-bit default + example coprocessor);
 # verdict, cycles, commit trace and [cdfg] events must be identical. Swaps core/cvxif_example

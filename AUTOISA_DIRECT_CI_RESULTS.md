@@ -24,7 +24,8 @@ Without the venv, at least `RISCV` (toolchain directory), `CV_SW_PREFIX`, Verila
 Spike must be provided by hand; see [`AUTOISA_DIRECT_CI_SETUP.md`](./AUTOISA_DIRECT_CI_SETUP.md).
 
 Runs the unit TB + all directed/randomized/overlap tests (built with
-`+define+CDFG_EVENT_TRACE`) and writes `results/autoisa_direct_ci/{events,*** latency,overlap}.csv`.
+`+define+CDFG_EVENT_TRACE`) and writes `results/autoisa_direct_ci/{delay,cdfg}_{events,latency}.csv`
+and `overlap.csv`.
 Phase 2 added four more stages to the same command: the provider contract self-test
 (`autoisa_direct_ci_provider_contract.sh`), the CDFG configuration checks
 (`autoisa_direct_ci_cfg.sh`), the engine equivalence check (`autoisa_direct_ci_equiv.sh`) and
@@ -44,6 +45,9 @@ three cases on 2026-12-04 (`lat_sel` 5/6/7, Phase-2 plan decision 5). That run r
 `/home/user/cva6toolchain`, freshly built Verilator 5.008 and Spike): 332 unit checks, all five
 full-core tests `SUCCESS`, and all seven CSVs byte-identical to the committed ones. This run is
 the baseline (step 0) for Phase 2.
+*Corrected 2026-12-10:* two of those seven, `events.csv` and `latency.csv`, were never written by
+the regression; they were the converter's default outputs, committed with the first harness. The
+check covered the five regenerated files. The two were removed (Phase-2 plan §0).
 
 ### 1.2 Engine latency — verified via in-engine event instrumentation (Task 6)
 
@@ -112,7 +116,7 @@ engine. The §8.5 job state machine is modeled as `commit_seen`/`killed` flags.
 | Commit gate (compute before commit ≠ writeback) | ✅ unit TB commit_gate |
 | Kill handling (queued/running/done discardable) | ✅ unit TB kill matrix |
 | Race handling (kill priority) | ✅ unit TB kill_done_race |
-| Measurement (accept/dispatch/done/result/consumer cycles) | ✅ events.csv + latency.csv + overlap.csv |
+| Measurement (accept/dispatch/done/result/consumer cycles) | ✅ `*_events.csv` + `*_latency.csv` + `overlap.csv` |
 | Functional testing (randomized vectors) | ✅ delay 300 + cdfg 120 vectors |
 | Regression (existing CV-X-IF tests pass) | ✅ cvxif_mac/cycle_count path intact |
 | Reproducibility (one documented command) | ✅ run_autoisa_direct_ci_all.sh |
@@ -128,7 +132,8 @@ engine. The §8.5 job state machine is modeled as `commit_seen`/`killed` flags.
 - `verif/tests/custom/cv_xif/cdfg_events_to_csv.py` — events/latency/overlap → CSV.
 - `verif/regress/autoisa_direct_ci_unit.sh`, `autoisa_direct_ci.sh`,
   `run_autoisa_direct_ci_all.sh`.
-- Reports: `results/autoisa_direct_ci/{events,*** latency,overlap}.csv`.
+- Reports: `results/autoisa_direct_ci/{delay,cdfg}_{events,latency}.csv` and `overlap.csv`
+  (since Phase 2 step 7d also `class_{events,latency}.csv`).
 
 ## 5. Follow-on work (post-Phase-1)
 

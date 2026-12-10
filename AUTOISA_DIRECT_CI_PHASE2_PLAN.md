@@ -19,6 +19,7 @@
 | 6 Dispatcher | **Done** (2026-12-09) | `cdfg_dispatch.sv` + generated `cdfg_prov_bank.sv`; the engine carries `{idx, param}` from `cdfg_decode()`. Evidence below |
 | 7 Decoder generalization | **Done** (2026-12-09) | Plan in §4.1: four gated sub-steps 7a-7d, one commit each. Decisions 7-11 in §7; decision 6 amended (the queue stores the CDFG id). `cdfg_decode()` alone decides which instructions are CDFGs, and class-encoded instructions run through the real core. Evidence below |
 | 8 Regression gate | **Done** (2026-12-10) | Plan in §4.2. `autoisa_direct_ci_phase1_diff.sh` runs the same CV-X-IF tests on the Phase-1 and the Phase-2 RTL, on cv32a60x, cv32a65x and `cv64a6_imafdc_sv39_copro` (the 64-bit default builds no coprocessor; §4.2 correction): 21/21 pairs identical, the class tests pass, the Phase-1 canary fails; 26/26 after the follow-ups (two upstream tests ported). Not part of the one command. Evidence below; the rs3 fault is confirmed (§6 risk 3) |
+| Cleanup after step 8 | **Done** (2026-12-10) | Docs and test tooling, no behaviour change: the orphan `events.csv` / `latency.csv` removed, stage 2 writes to a fixed output directory, the step-8 rs3 note corrected, two engine comments. Evidence below |
 | 9-15 | Not started | |
 
 **Evidence for step 3** (the refactor is required to change nothing observable):
@@ -216,8 +217,11 @@ six core builds, `=== Phase-1 vs Phase-2 differential: PASS ===`, exit 0.
   - The class test's unused-rs3 case took 38 and 38 cycles on both targets.
   - `cvxif_mac`, whose ALU instruction reads rs3, is identical to Phase 1.
   - In the class test, neither target accepted a CDFG twice: 21 `ACCEPT`s for 21 instructions.
-  - No CDFG in the table reads rs3, so the path where 7d's break saw repeated accepts is not
-    run by any test. Step 8 neither confirms nor clears §6 risk 3.
+  - No test issues a CDFG whose rs3 is still being written (`cdfg_demo` reads rs3, but always
+    after its producer has finished), so the path where 7d's break saw repeated accepts is not
+    run by any test. Step 8 neither confirms nor clears §6 risk 3. *(Corrected 2026-12-10: this
+    line first said that no CDFG in the table reads rs3. The follow-ups below confirmed the
+    fault with a reproducer.)*
 - **Self-tests (decision 11)**, both with the final script:
   1. `late_done_delay` applied to `cdfg_prov_delay.sv`, run with `--targets cv32a65x --tests
      cvxif_delay`.
@@ -279,6 +283,28 @@ six core builds, `=== Phase-1 vs Phase-2 differential: PASS ===`, exit 0.
     stages passed, with the same counts as after step 8, and `git status --short results/`
     was empty.
 
+**Cleanup after step 8** (2026-12-10; docs, test tooling and two RTL comments, no behaviour
+change). It followed a review of the documents against a full rerun: the one command, the step-8
+differential (26/26 identical, `summary.txt` byte-identical to the step-8 one) and
+`autoisa_direct_ci_cfg.sh --mutations` (7/7, same rules in the same order).
+- **Two orphan CSVs removed.** `results/autoisa_direct_ci/events.csv` and `latency.csv` were the
+  converter's default outputs, committed with the first harness (`a104e4f6a`). No version of
+  stage 2 ever wrote them. *Corrected:* every "all 7 CSVs byte-identical" above (steps 0-7c)
+  covered the five regenerated files, and 7d's "all nine" covered seven. Without the two files
+  every (CDFG, `lat_sel`) point is still measured, in `delay_` / `cdfg_` / `class_latency.csv`.
+- **Stage 2 uses a fixed output directory,** `verif/sim/out_autoisa_direct_ci/` (`cva6.py -o`),
+  and reads its logs and the overlap object there (the "known weakness" above). Checked with a
+  decoy: an empty `verif/sim/out_zz_probe/veri-testharness_sim/`, made just before the run and
+  so the newest, which the old script would have taken. The run read its own directory.
+- **Corrected text:** the step-8 rs3 note (it said that no CDFG reads rs3; `cdfg_demo` does),
+  the `op_b` / `op_c` comments in `cdfg_engine.sv`, the file lists in the Phase-1 results
+  document and the regression scripts' headers, and run times in the setup doc.
+- **Gate:** the one command green after the core rebuild (3 min 1 s): 332 unit checks; 7/7
+  `SUCCESS` with unchanged cycle counts (1,006 / 1,098 / 1,035 / 8,115 / 1,385 / 1,356 / 2,316)
+  and `ACCEPT` counts (0 / 10 / 6 / 152 / 8 / 21 / 0); contract; configuration (343,420
+  checks); equivalence (87,046 / 80,653 / 85,463 trace lines); timing (9 pairs).
+  `git status --short results/` showed only the two deletions.
+
 **State of the RTL.** Changed: `core/cvxif_example/cdfg_engine.sv` (lifecycle only since
 step 3; since step 6 the queue holds the table index and parameter field instead of the
 Phase-1 opcode and `lat_sel`, and it imports `cdfg_cfg_pkg` only; since step 7a it also holds
@@ -309,13 +335,13 @@ Side changes so far:
 - `verif/regress/run_autoisa_direct_ci_all.sh` now has six stages: engine unit testbench, full-core tests + CSV reports, provider contract self-test, CDFG configuration checks, engine equivalence, CDFG timing check.
 - Open-source timing flow, `pd/cdfg_timing/` (2026-12-09): Yosys + the Nangate45 library compare every provider in the table, and the engine with all of them, against the core's one-cycle multiplier. Results, method and limits are in `pd/cdfg_timing/README.md`; tools in `AUTOISA_DIRECT_CI_SETUP.md` §4.7. Stage `[6/6]` (`verif/regress/autoisa_direct_ci_timing.sh`) fails if any of them has a worst register path above 0.9 of the multiplier's, in any of the three synthesis variants. Today's worst is 0.78 (`cdfg_engine`, the demo's multiply). The verdict assumes the chip's synthesis does not retime; see the README's Limits.
 - `cva6_UROP/` (a Python venv committed in `34ccd8293`, with another machine's paths, unused) removed from git; `/.venv/` added to `.gitignore`.
-- `verif/regress/autoisa_direct_ci_phase1_diff.sh` (step 8, 2026-12-10): Phase-1 RTL against the working tree on three targets, every buildable CV-X-IF test; not part of the one command (six core builds, about 12-13 minutes). Rerun it before a change that is meant to keep behaviour, wherever the one command's seven tests on cv32a65x are not enough (another target, the bench tests). Its precondition refuses to run once anything outside `core/cvxif_example/` and the file lists differs from `2d1b07e68`; from then on it needs a `--ref` that differs from the tree only there, or it is retired.
+- `verif/regress/autoisa_direct_ci_phase1_diff.sh` (step 8, 2026-12-10): Phase-1 RTL against the working tree on three targets, every buildable CV-X-IF test; not part of the one command (six core builds, about 12-14 minutes). Rerun it before a change that is meant to keep behaviour, wherever the one command's seven tests on cv32a65x are not enough (another target, the bench tests). Its precondition refuses to run once anything outside `core/cvxif_example/` and the file lists differs from `2d1b07e68`; from then on it needs a `--ref` that differs from the tree only there, or it is retired.
 - Follow-ups to step 8 (2026-12-10):
   - **`autoisa_direct_ci.sh` (stage 2 of the one command).** It now matches the testbench's
     `*** FAILED ***` marker; the old pattern never did, so a failure showed "(no marker)". It
     also reads only a log written by the current run: a test that failed to build left the
     same day's earlier log in place, and its SUCCESS would have counted.
-    *Known weakness, not changed:* the script takes the most recently modified
+    *Known weakness, fixed in the cleanup after step 8 (below):* the script took the most recently modified
     `verif/sim/out_*/veri-testharness_sim` as its output directory. A directory's mtime
     changes only when files are added or removed, so rewritten logs leave the dated
     directory looking old. Any manual `cva6.py -o out_<name>` run made later the same day
@@ -323,8 +349,8 @@ Side changes so far:
     shows as "(no log from this run)" for every test; before it, as "(no marker)". It
     happened once (2026-12-10) with two probe directories of the rs3 investigation, which
     were then moved to `tools/step8/probes/`. The step-8 script's
-    `out_phase1_diff/<target>.<version>/` is one level deeper and does not match. A robust
-    fix would pass a fixed `-o` to `cva6.py`.
+    `out_phase1_diff/<target>.<version>/` is one level deeper and does not match. The fix
+    passes a fixed `-o out_autoisa_direct_ci` to `cva6.py`.
   - **Tests and testlist.** `cvxif_add_nop` / `cvxif_full` are ported to the lower-case
     macros and `cus_add_rs3_rtype` is fixed (§4.2). `cvxif_s_mode` / `cvxif_u_mode` are
     disabled. The rs3 reproducer `cvxif_cdfg_rs3_raw.S` is added, disabled (§6 risk 3).
@@ -800,10 +826,10 @@ rest against the regression oracle, followed by one advanced-model review of the
 
 ## 9. Exit criteria
 
-- [ ] CDFG configuration checks pass (generated package current, generator tests, consistency with the decoder) — true today; must stay true.
-- [ ] Provider contract self-test passes (legal run + all mutations) — true today; must stay true.
-- [ ] Phase-1 command passes with no change to measured latencies (1/2/4/8/16, 32/1/1 for `cus_delay` `lat_sel` 5/6/7, and 3/6/12/24) or unit-check count (≥ 332).
-- [ ] `cdfg_engine.sv` contains no CDFG-specific datapath or opcode `case` — true since step 6 (no datapath since step 3, no Phase-1 opcode since step 6); must stay true.
+- [x] CDFG configuration checks pass (generated package current, generator tests, consistency with the decoder) — true today; must stay true.
+- [x] Provider contract self-test passes (legal run + all mutations) — true today; must stay true.
+- [x] Phase-1 command passes with no change to measured latencies (1/2/4/8/16, 32/1/1 for `cus_delay` `lat_sel` 5/6/7, and 3/6/12/24) or unit-check count (≥ 332) — true today; must stay true.
+- [x] `cdfg_engine.sv` contains no CDFG-specific datapath or opcode `case` — true since step 6 (no datapath since step 3, no Phase-1 opcode since step 6); must stay true.
 - [ ] ≥ 3 providers selected purely by config `cdfg_id`, incl. one structurally different. *(Step 6: the two existing providers are selected by their table index; the third comes in step 9.)*
 - [ ] Unit TB protocol matrix (kill ×3 states + race, backpressure 1/2/4/8, queue-full, commit gate) passes for every provider and for mixed back-to-back CDFGs.
 - [ ] Events/CSV carry `cdfg_id` and `job_seq`; reused transaction ids are distinguishable.

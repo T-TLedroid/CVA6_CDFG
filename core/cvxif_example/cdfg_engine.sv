@@ -122,8 +122,8 @@ module cdfg_engine
     id_t              id;
     logic [4:0]       rd;
     logic [XLEN-1:0]  op_a;         // rs1
-    logic [XLEN-1:0]  op_b;         // rs2 (CDFG_DEMO only)
-    logic [XLEN-1:0]  op_c;         // rs3 (valid only with NrRgprPorts==3)
+    logic [XLEN-1:0]  op_b;         // rs2
+    logic [XLEN-1:0]  op_c;         // rs3 (zero unless NrRgprPorts >= 3)
   } job_t;
 
   // Commit/kill match helpers against a job.

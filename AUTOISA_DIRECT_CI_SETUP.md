@@ -3,7 +3,7 @@
 > How the tool environment for the Direct-CI work is set up on this machine, and how to
 > rebuild it. Used by [`AUTOISA_DIRECT_CI_RESULTS.md`](./AUTOISA_DIRECT_CI_RESULTS.md) (Phase 1)
 > and [`AUTOISA_DIRECT_CI_PHASE2_PLAN.md`](./AUTOISA_DIRECT_CI_PHASE2_PLAN.md) (Phase 2).
-> Last verified 2026-11-12.
+> Last verified 2026-12-10.
 
 ## 1. Daily use
 
@@ -30,16 +30,19 @@ Expected output of the one command:
 
 Stage 2 rewrites `results/autoisa_direct_ci/*.csv`. They are deterministic, so
 `git status --short results/` printing nothing means the run reproduced the committed results.
+Its simulation output goes to the fixed, git-ignored `verif/sim/out_autoisa_direct_ci/` (the
+logs are `veri-testharness_sim/<test>.cv32a65x.log.iss`), so other `cva6.py` runs, with or
+without `-o`, no longer affect which logs it reads (since the cleanup after Phase-2 step 8).
 
 Stage 4 can also prove that its consistency check rejects wrong tables (seven mutations, about
-2 extra minutes; not part of the default run):
+4 extra minutes on this machine; not part of the default run):
 
 ```bash
 bash verif/regress/autoisa_direct_ci_cfg.sh --mutations
 ```
 
 Phase-2 step 8 added a differential check against the Phase-1 RTL (plan §4.2). It is not part
-of the default run: each target is built twice, so it takes about 12-13 minutes. It runs every
+of the default run: each target is built twice, so it takes about 12-14 minutes. It runs every
 CV-X-IF test that builds on the Phase-1 RTL (`2d1b07e68`) and on the working tree, and compares
 the verdict, the cycle count, the commit trace and the `[cdfg]` events. The targets are
 cv32a60x, cv32a65x and `cv64a6_imafdc_sv39_copro`. That last one is the 64-bit default with the
