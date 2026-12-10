@@ -4,7 +4,7 @@
 > [`AutoISA_Direct_CI_CDFG_Configuration_Plan.md`](./AutoISA_Direct_CI_CDFG_Configuration_Plan.md) (direction),
 > [`AUTOISA_DIRECT_CI_DESIGN.md`](./AUTOISA_DIRECT_CI_DESIGN.md) (Phase-1 design).
 
-## 0. Status (2026-12-09)
+## 0. Status (2026-12-10)
 
 | Step | State | Evidence |
 |---|---|---|
@@ -18,7 +18,7 @@
 | 5 Provider `cdfg_demo` | **Done** (2026-12-04) | `cdfg_prov_demo.sv`; `cdfg_prov_legacy.sv` now only selects between the two providers. Evidence below |
 | 6 Dispatcher | **Done** (2026-12-09) | `cdfg_dispatch.sv` + generated `cdfg_prov_bank.sv`; the engine carries `{idx, param}` from `cdfg_decode()`. Evidence below |
 | 7 Decoder generalization | **Done** (2026-12-09) | Plan in §4.1: four gated sub-steps 7a-7d, one commit each. Decisions 7-11 in §7; decision 6 amended (the queue stores the CDFG id). `cdfg_decode()` alone decides which instructions are CDFGs, and class-encoded instructions run through the real core. Evidence below |
-| 8 Regression gate | **In progress** (planned 2026-12-09) | Plan in §4.2: the same CV-X-IF tests on the Phase-1 and the Phase-2 RTL, on cv32a65x, cv32a60x and cv64a6_imafdc_sv39 (`autoisa_direct_ci_phase1_diff.sh`) |
+| 8 Regression gate | **Done** (2026-12-10) | Plan in §4.2. `autoisa_direct_ci_phase1_diff.sh` runs the same CV-X-IF tests on the Phase-1 and the Phase-2 RTL, on cv32a60x, cv32a65x and `cv64a6_imafdc_sv39_copro` (the 64-bit default builds no coprocessor; §4.2 correction): 21/21 pairs identical, the class tests pass, the Phase-1 canary fails. Not part of the one command. Evidence below |
 | 9-15 | Not started | |
 
 **Evidence for step 3** (the refactor is required to change nothing observable):
@@ -184,6 +184,59 @@ only, no RTL change).
     takes it again: a likely cause of the Phase-1 rs3 fault, not fixed here (§6 risk 3,
     design doc §5).
 
+**Evidence for step 8** (the gate: the Phase-1 RTL `2d1b07e68` against the Phase-2 RTL on the
+real core; no RTL change). `verif/regress/autoisa_direct_ci_phase1_diff.sh`, full run: 620 s,
+six core builds, `=== Phase-1 vs Phase-2 differential: PASS ===`, exit 0.
+- All three targets are gated, and 21/21 pairs are identical in verdict, cycle count, the raw
+  RVFI commit trace and the `[cdfg]` event lines. No difference needed a rerun.
+
+  | Target | Pairs | Cycles, Phase 1 = Phase 2 | Compared |
+  |---|---|---|---|
+  | cv32a60x | 9/9 identical | `cvxif_mac` 1,104, `cvxif_delay` 1,191, `cvxif_cdfg_demo` 1,133, `correctness` 8,988, `overlap` 1,634, `cvxif_cycle_count` 9,031, `cvxif_cpi_diff` 3,619, `cvxif_add_curve` 1,322, `cvxif_frontend_probe` 1,414 | 29,316 trace lines, 788 event lines |
+  | cv32a65x | 9/9 identical | 1,006, 1,098, 1,035, 8,115, 1,385, 7,254, 2,938, 1,167, 1,244 (same order) | 29,340 trace lines, 788 event lines |
+  | cv64a6_imafdc_sv39_copro | 3/3 identical | `cvxif_delay` 3,984, `correctness` 14,093, `overlap` 4,424 | 21,226 trace lines, 680 event lines |
+
+- Phase 2 only, on both 32-bit targets:
+  - `cvxif_cdfg_class` passes (1,487 cycles on cv32a60x, 1,356 on cv32a65x), with 21 `ACCEPT`s
+    for its 21 CDFG instructions.
+  - `cvxif_cdfg_class_illegal` passes (2,423 and 2,316 cycles), with no `ACCEPT`.
+- Canary: `cvxif_cdfg_class` fails on the Phase-1 model of both 32-bit targets. The first class
+  instruction traps, `tohost = 1337`, after 1,143 and 1,057 cycles.
+- All six models were fingerprinted. `[cdfg] ACCEPT` is in every binary, and
+  `CDFG DECODE CLAIMED TWICE` is in the three Phase-2 binaries only.
+- **First run at XLEN 64.** The CDFG engine and its providers had never been compiled at
+  XLEN 64. They build and run on `cv64a6_imafdc_sv39_copro`, identically to Phase 1.
+- **The 64-bit default builds no coprocessor.** The first full run used plain
+  cv64a6_imafdc_sv39, which turned out to build no coprocessor (§4.2 correction): its three
+  CUSTOM-3 tests ended with `tohost = 1337` on both versions. Its 32-bit cycle counts equal
+  the ones above, number for number. The script now reports such a target "not applicable"
+  before building, with exit 3.
+- **rs3 gating on cv32a60x** (informational; 7d finding, left for later). On cv32a60x the
+  coprocessor gets `NrRgprPorts = 3`, so its rs3 checks are live; on cv32a65x they are not.
+  - The class test's unused-rs3 case took 38 and 38 cycles on both targets.
+  - `cvxif_mac`, whose ALU instruction reads rs3, is identical to Phase 1.
+  - In the class test, neither target accepted a CDFG twice: 21 `ACCEPT`s for 21 instructions.
+  - No CDFG in the table reads rs3, so the path where 7d's break saw repeated accepts is not
+    run by any test. Step 8 neither confirms nor clears §6 risk 3.
+- **Self-tests (decision 11)**, both with the final script:
+  1. `late_done_delay` applied to `cdfg_prov_delay.sv`, run with `--targets cv32a65x --tests
+     cvxif_delay`.
+     - Result: DIFFERENT (1,098 against 1,099 cycles), target FAILED, exit 1.
+     - The `[cdfg]` lines show `engine_lat=1` against `engine_lat=2`, while the commit trace
+       was byte-identical. Cycles and events, not the trace, caught it.
+     - The Phase-2 rerun equalled the first Phase-2 run, so the row is DIFFERENT and not
+       NONDETERMINISTIC.
+     - The file was restored from git with its checksum checked.
+  2. A terminal-style SIGINT to the script's process group was sent while the Phase-1 RTL was
+     in place and Verilator was building the derived 64-bit model.
+     - The script exited with 130 after 1.3 s, with `restored 13 files, checksums match`.
+     - `git status --short core/` was empty, and `core/include/hwconfig_config_pkg.sv` was
+       removed again.
+     - No `cva6.py`, Verilator or simulator process was left.
+- The one command afterwards: all six stages pass (332 unit checks, 7/7 full-core tests
+  `SUCCESS`, contract, configuration with 343,420 checks, equivalence with the trace-line counts
+  unchanged since step 6, 87,046 / 80,653 / 85,463, timing), and `git status --short results/` is empty.
+
 **State of the RTL.** Changed: `core/cvxif_example/cdfg_engine.sv` (lifecycle only since
 step 3; since step 6 the queue holds the table index and parameter field instead of the
 Phase-1 opcode and `lat_sel`, and it imports `cdfg_cfg_pkg` only; since step 7a it also holds
@@ -214,13 +267,14 @@ Side changes so far:
 - `verif/regress/run_autoisa_direct_ci_all.sh` now has six stages: engine unit testbench, full-core tests + CSV reports, provider contract self-test, CDFG configuration checks, engine equivalence, CDFG timing check.
 - Open-source timing flow, `pd/cdfg_timing/` (2026-12-09): Yosys + the Nangate45 library compare every provider in the table, and the engine with all of them, against the core's one-cycle multiplier. Results, method and limits are in `pd/cdfg_timing/README.md`; tools in `AUTOISA_DIRECT_CI_SETUP.md` §4.7. Stage `[6/6]` (`verif/regress/autoisa_direct_ci_timing.sh`) fails if any of them has a worst register path above 0.9 of the multiplier's, in any of the three synthesis variants. Today's worst is 0.78 (`cdfg_engine`, the demo's multiply). The verdict assumes the chip's synthesis does not retime; see the README's Limits.
 - `cva6_UROP/` (a Python venv committed in `34ccd8293`, with another machine's paths, unused) removed from git; `/.venv/` added to `.gitignore`.
+- `verif/regress/autoisa_direct_ci_phase1_diff.sh` (step 8, 2026-12-10): Phase-1 RTL against the working tree on three targets, every buildable CV-X-IF test; not part of the one command (six core builds, about 11 minutes). Rerun it before a change that is meant to keep behaviour, wherever the one command's seven tests on cv32a65x are not enough (another target, the bench tests). Its precondition refuses to run once anything outside `core/cvxif_example/` and the file lists differs from `2d1b07e68`; from then on it needs a `--ref` that differs from the tree only there, or it is retired.
 - The regression command's banner no longer says Phase 1 (2026-12-09): it ends with `ALL AUTOISA DIRECT-CI VERIFICATION PASSED`, since it runs the Phase-2 stages too.
 - **CSV baseline changed once (decision 5).** `cvxif_delay.S` gained cases 7-9 (`lat_sel` 5/6/7), so `delay_events.csv` and `delay_latency.csv` were regenerated. The other five CSVs are unchanged. For the seven earlier jobs, the per-job intervals are unchanged (queue wait, `engine_lat`, end-to-end), and so are ids and `rd`. Their absolute cycle numbers did change, because the binary layout changed: everything after `main` moved by 52 bytes, and so did the branch targets inside `main`. The first job starts 17 cycles later; `_start` jumps to `_init`, which is linked after `main` and runs before it. Two gaps between cases grew, by 9 and 2 cycles, which is scalar fetch/issue timing, not engine timing. The per-job rows of `delay_latency.csv` changed as well: that section is keyed by transaction id, which the core reuses, so new jobs replace older rows (plan step 10). The committed CSVs are the baseline from here on; a second run reproduced all seven byte for byte.
 
 Steps 0-1 landed in commits `2d1b07e68` and `9dc08eacb`.
 
 Gates and notes for the next steps:
-1. **Equivalence stays on through step 8.** Step 7 must keep `autoisa_direct_ci_equiv.sh` green; it compares against `verif/tb/cvxif_cdfg/cdfg_engine_phase1_ref.sv`, a frozen copy of the Phase-1 engine that must not be edited. Its eleven mutations name source lines of the engine, `cdfg_dispatch.sv`, `cdfg_prov_delay.sv` and `cdfg_prov_demo.sv`; when those lines move, move the mutations with them rather than dropping them. An expected contract violation may name the checker that must catch it (`... C3 [cdfg_prov_demo]`). The script builds the RTL from its `RTL=(...)` list: add each new provider file there. The equivalence and unit testbenches convert their Phase-1 stimulus (opcode, `lat_sel`) into `{idx, id, param}` themselves; `param` is `lat_sel` zero-extended and must not be masked, because the equivalence testbench drives `CDFG_DEMO` with `lat_sel` 4-7 and its coverage floors require those jobs. Retire the reference when behaviour is changed on purpose (step 9 adds an instruction; the equivalence testbench only issues the two Phase-1 operations, so it can stay as long as their timing is meant to hold).
+1. **Equivalence stays on until step 9 retires the reference** (it was planned "through step 8"; step 8 left it as it was). Step 7 had to keep `autoisa_direct_ci_equiv.sh` green; it compares against `verif/tb/cvxif_cdfg/cdfg_engine_phase1_ref.sv`, a frozen copy of the Phase-1 engine that must not be edited. Its eleven mutations name source lines of the engine, `cdfg_dispatch.sv`, `cdfg_prov_delay.sv` and `cdfg_prov_demo.sv`; when those lines move, move the mutations with them rather than dropping them. An expected contract violation may name the checker that must catch it (`... C3 [cdfg_prov_demo]`). The script builds the RTL from its `RTL=(...)` list: add each new provider file there. The equivalence and unit testbenches convert their Phase-1 stimulus (opcode, `lat_sel`) into `{idx, id, param}` themselves; `param` is `lat_sel` zero-extended and must not be masked, because the equivalence testbench drives `CDFG_DEMO` with `lat_sel` 4-7 and its coverage floors require those jobs. Retire the reference when behaviour is changed on purpose (step 9 adds an instruction; the equivalence testbench only issues the two Phase-1 operations, so it can stay as long as their timing is meant to hold).
 2. **Every new provider** (done this way for `delay` and `demo` in steps 4/5) needs a table entry in `config/cdfg/cdfg_table.yaml` (the generator then instantiates it in `cdfg_prov_bank.sv` and checks that `core/cvxif_example/<provider>.sv` declares it), its file in `core/Flist.cva6`, `core/Flist.cva6_gate`, `Flist.cdfg` and the equivalence and contract scripts, and an entry in `cdfg_provider_contract_tb.sv` (instance, output mux, reference model, `min_latency()`, `legal_run` in the script). It gets a `cdfg_provider_checker` bound to it in `cdfg_tb.sv`, `cdfg_engine_equiv_tb.sv` and `cdfg_provider_contract_tb.sv` (Verilator 5.008 supports `bind`). Both current providers keep a 3-bit `lat_sel` and the 6-bit counter: the equivalence testbench drives `lat_sel` 0-7 for both operations, and the frozen Phase-1 engine handles all eight (decision 5).
 3. **Step 7 (§4.1):** the coprocessor's simulation-only cross-check (`cdfg_decode()` against the Phase-1 decoder, `cvxif_example_coprocessor.sv`) was widened in 7b, while both decoders still ran, and removed in 7c together with `latency_sel` and the `DELAY` / `CDFG_DEMO` decode entries. The permanent check of decision 9 replaced it (`CDFG DECODE CLAIMED TWICE`). Write any new run-time check as `if`/`$fatal`: the core is built without `--assert`, and Verilator reads a comment line that starts with the word "verilator" as a directive (one did, and broke the core build).
 4. **Step 7:** `ACCEPT` already prints `cdfg_cfg_pkg::cdfg_name(id)` (step 6), so moving to class-encoded instructions does not change the trace format; the names are generated to equal the Phase-1 opcode names (`DELAY`, `CDFG_DEMO`). Confirmed in 7d: `class_events.csv` uses the same names; the trace does not show which encoding an instruction used.
@@ -335,7 +389,7 @@ means `git status --short results/` prints nothing (CSVs byte-identical to the b
 | 5 | **Provider: `cdfg_demo`** (3-stage graph, internal mul/add regs move here). **DONE** (2026-12-04) | `cdfg_prov_demo.sv` | Must reproduce 3/6/12/24, and per stage 16/32/1/1 for `lat_sel` 4-7 (only the equivalence check drives those; decision 5). Same gates as step 4 |
 | 6 | **Dispatcher/registry** driven by config table; kill → `abort` routing. **DONE** (2026-12-09) | `cdfg_dispatch.sv`, generated `cdfg_prov_bank.sv` | Three gated sub-steps (6a package in the builds, 6b decision 6 with the old wrapper, 6c dispatcher); evidence in §0. `cdfg_prov_legacy.sv` deleted |
 | 7 | **Decoder/coprocessor generalization** (**DONE** 2026-12-09, sub-steps 7a-7d): `cdfg_decode()` decides which instructions are CDFGs and the coprocessor answers them (accept, writeback, `register_read`, operands, job identity) from the table; a class instruction whose id is not configured is rejected; the engine's queue entry stores the CDFG id (decision 6); class-encoded instructions run through the real core | edits to `cdfg_engine.sv`, `cvxif_example_coprocessor.sv`, `cvxif_instr_pkg.sv`, `instr_decoder.sv`, `cdfg_cfg_check_tb.sv`, `cvxif_macros.h`; new `cdfg_phase1_decode_ref_pkg.sv` (frozen), `cvxif_cdfg_class.S`, `cvxif_cdfg_class_illegal.S`, two CSVs | Planned in §4.1 (decisions 7-11). The first draft of this row generated `CoproInstr` decode entries and widened `opcode_t` if it ran out; decision 7 replaced that: no CDFG uses an `opcode_t` value, and `instr_decoder` returns to its upstream form. The first run of a class-encoded instruction through the real core happened in 7d (until then only the Phase-1 aliases had run through it) |
-| 8 | **Regression gate** after 3–7: full Phase-1 suite, results bit-identical latencies | Green run; `verif/regress/autoisa_direct_ci_phase1_diff.sh` | No behavior change allowed yet. Already enforced continuously since step 3 by the equivalence stage, but only for the seven tests of the one command on cv32a65x. Planned in §4.2: every runnable CV-X-IF test, Phase-1 against Phase-2 RTL, on three targets |
+| 8 | **Regression gate** after 3–7 (**DONE** 2026-12-10): full Phase-1 suite, results bit-identical latencies | Green run; `verif/regress/autoisa_direct_ci_phase1_diff.sh` | No behavior change allowed yet. Already enforced continuously since step 3 by the equivalence stage, but only for the seven tests of the one command on cv32a65x. Planned in §4.2: every CV-X-IF test that builds, Phase-1 against Phase-2 RTL, on three targets. The 64-bit target became `cv64a6_imafdc_sv39_copro`, because the default builds no coprocessor (§4.2 correction) |
 | 9 | **Variable-latency provider** (§7.2) end-to-end: config entry, provider, macro, reference model, directed test, randomized test | `cdfg_prov_<new>.sv`, tests | Proves the goal |
 | 10 | **Trace/CSV extension**: `cdfg_id` and `job_seq` in `[cdfg]` events and `events/latency/overlap.csv`; update `cdfg_events_to_csv.py` | Updated tooling | Needed to tell CDFGs and reused ids apart |
 | 11 | **Unit TB generalization**: parameterize `cdfg_tb.sv` by config table; run the commit/kill/backpressure/queue-full matrix for **every** provider; add mixed-CDFG back-to-back queue tests (e.g. delay then demo then new) | Extended TB | Protocol checks must be provider-independent |
@@ -443,8 +497,9 @@ enabled tests of `testlist_cvxif.yaml` (upstream `cvxif_add_nop`, `cvxif_full`, 
 `cvxif_frontend_probe`, which store `mcycle` values), and every other target that builds the
 coprocessor. Two of those matter most: cv32a60x is single-issue, so the coprocessor gets
 `NrRgprPorts = 3` and its rs3 checks (7b's CDFG path, `instr_decoder`, `copro_alu`) are live for
-the first time; cv64a6_imafdc_sv39 is CVA6's default target and builds the engine at XLEN 64,
-which no testbench or timing run has compiled.
+the first time; a 64-bit target builds the engine at XLEN 64, which no testbench or timing run
+has compiled (the plan named CVA6's default, cv64a6_imafdc_sv39, which builds no coprocessor:
+see the 2026-12-10 correction below).
 
 **Method: a differential run against the Phase-1 RTL.** Against `2d1b07e68`, Phase 2 changed
 only `core/cvxif_example/` and `core/Flist.cva6{,_gate}`; the core, `corev_apu`, the Makefiles,
@@ -464,32 +519,59 @@ rebuild, six in all), kept like `autoisa_direct_ci_cfg.sh --mutations`; the rs3 
   swap (`tar -xm`), checked against a sha256 manifest. Tests run in the background under
   `timeout` and are `wait`ed for, so a signal reaches the trap at once; the trap kills the
   test's process group first.
-- Order: cv64a6_imafdc_sv39, cv32a60x, cv32a65x; per target Phase 1, then Phase 2, so the last
+- Order: the 64-bit target, cv32a60x, cv32a65x; per target Phase 1, then Phase 2, so the last
   model is the one command's.
 - Per test: old logs and `trace_rvfi_hart_00.dasm` deleted first (a failed run leaves a stale
   `.log`, as in 7d's break 3); recorded: verdict, cycle count, the raw commit trace and the
   `[cdfg]` event lines. A missing trace is NO-RUN, never equal; a failed build is BUILD-FAIL.
-- Each model is fingerprinted after its build: the string `CDFG DECODE CLAIMED TWICE` (7c's
-  check) must be in the Phase-2 binary and absent from the Phase-1 one. On the 32-bit targets
+- Each model is fingerprinted after its build: the engine's event-trace string `[cdfg] ACCEPT`
+  must be in both binaries (else NO-ENGINE), and `CDFG DECODE CLAIMED TWICE` (7c's check) must be
+  in the Phase-2 binary and absent from the Phase-1 one. On the 32-bit targets
   `cvxif_cdfg_class` also runs on Phase 1 and must fail (Phase 1 cannot decode it).
 - A pair is identical only if both models built and were fingerprinted, both runs wrote a
   trace, and verdict, cycles, trace and events are equal. A pair that fails identically on both
   is reported as pre-existing ("both FAILED"). A DIFFERENT pair has its Phase-2 side rerun once;
   if that rerun differs from itself the row is NONDETERMINISTIC. A Phase-2 build failure fails
   the gate; a target with no pair passing on both versions is inconclusive.
-- Exit 0 only if all is identical and gated; 3 if a target is only inconclusive or not gated;
-  1 otherwise; 2 if the restore failed.
+- Exit 0 only if all is identical and gated; 3 if a target is only inconclusive, not gated or
+  not applicable (no example coprocessor); 1 otherwise; 2 if the restore failed.
 
 | Target | Pairs (Phase 1 vs Phase 2) | Phase 2 only |
 |---|---|---|
-| cv32a65x | 13: `cvxif_add_nop`, `cvxif_full`, `cvxif_mac`, `cvxif_delay`, `cvxif_cdfg_demo`, `autoisa_direct_ci_correctness`, `autoisa_direct_ci_overlap`, `cvxif_s_mode`, `cvxif_u_mode`, the four bench tests | `cvxif_cdfg_class`, `cvxif_cdfg_class_illegal` |
-| cv32a60x | the same 13 | the same 2 |
-| cv64a6_imafdc_sv39 | 8: `cvxif_add_nop`, `cvxif_s_mode`, `cvxif_u_mode`, `cvxif_delay`, `autoisa_direct_ci_correctness`, `autoisa_direct_ci_overlap`, `cvxif_add_curve`, `cvxif_frontend_probe` | none |
+| cv32a65x | 9: `cvxif_mac`, `cvxif_delay`, `cvxif_cdfg_demo`, `autoisa_direct_ci_correctness`, `autoisa_direct_ci_overlap`, the four bench tests | `cvxif_cdfg_class`, `cvxif_cdfg_class_illegal` |
+| cv32a60x | the same 9 | the same 2 |
+| cv64a6_imafdc_sv39_copro (derived, see below) | 3: `cvxif_delay`, `autoisa_direct_ci_correctness`, `autoisa_direct_ci_overlap` | none |
 
 On the 64-bit target `crt.S` sets `mstatus.FS`, so R4 opcodes (MADD/MSUB/NMADD/NMSUB) run on the
-FPU rather than being offloaded: no `cus_mac`, `cus_cdfg_demo`, class tests, `cvxif_full`,
-`cvxif_cycle_count` or `cvxif_cpi_diff` there. The six `iterations: 0` tests of the testlist
-are skipped by `cva6.py` and stay out of scope.
+FPU rather than being offloaded: no `cus_mac`, `cus_cdfg_demo` or class tests there. The six
+`iterations: 0` tests of the testlist are skipped by `cva6.py` and stay out of scope.
+
+*Corrected while implementing (2026-12-09):* the first version of this table had 13 and 8
+pairs. Assembling every candidate for each target's ISA showed that eight of them do not build,
+for reasons that have nothing to do with the RTL, so they are left out:
+- `cvxif_add_nop`, `cvxif_full`, `cvxif_s_mode`, `cvxif_u_mode` (upstream) fail on every target.
+  They call `CUS_ADD(01010, ...)` / `LOAD_RS(...)`-style macros, but `cvxif_macros.h` has defined
+  only lower-case `.macro cus_add rd, rs1, rs2` forms since the upstream CVXIF 1.0.0 update
+  (2024), which did not update these tests.
+- The four bench tests do not link at 64-bit (`relocation truncated to fit: R_RISCV_HI20`; they
+  address their result area absolutely, as 32-bit code).
+
+Repairing those tests is not part of step 8.
+
+*Corrected while implementing (2026-12-10):* the plan's 64-bit target, cv64a6_imafdc_sv39, builds
+no coprocessor at all. Its package sets `CoproType: config_pkg::COPRO_NONE`, so `ariane.sv` takes
+the `gen_COPRO_NONE` branch. CV-X-IF is enabled, but every custom instruction traps as illegal
+(`tohost = 1337` on both versions in the first full run). Only cv32a60x, cv32a65x and cv64a60ax
+select `COPRO_EXAMPLE`, and `cva6.py` has no entry for cv64a60ax. The gate therefore uses a
+derived target, **cv64a6_imafdc_sv39_copro**: the default 64-bit package with one line changed
+(`CoproType: config_pkg::COPRO_EXAMPLE`). It is written by `util/user_config.py`, the upstream
+`hwconfig` mechanism, to the git-ignored `core/include/hwconfig_config_pkg.sv`. The Makefiles
+select it through `TARGET_CFG`, so they still see `target=cv64a6_imafdc_sv39` (XLEN 64, its ISA
+and linker). `cva6.py --target hwconfig` itself cannot be used. Its `get_config()` fails on this
+package's `1'b0` literals, and the Makefile would set XLEN 32 for any target name other than
+cv64a6_imafdc_sv39. The script checks each target's package for `COPRO_EXAMPLE` before
+building. Without it, the target is reported "not applicable" (exit 3), as the plain
+cv64a6_imafdc_sv39 now is.
 
 **Self-tests (one-off, decision 11):** the equivalence mutation `late_done_delay` applied to
 `cdfg_prov_delay.sv` must make `--targets cv32a65x --tests cvxif_delay` report DIFFERENT and

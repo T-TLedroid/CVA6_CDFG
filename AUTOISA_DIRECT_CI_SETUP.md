@@ -38,6 +38,24 @@ Stage 4 can also prove that its consistency check rejects wrong tables (seven mu
 bash verif/regress/autoisa_direct_ci_cfg.sh --mutations
 ```
 
+Phase-2 step 8 added a differential check against the Phase-1 RTL (plan §4.2). It is not part
+of the default run: each target is built twice, so it takes about 11 minutes. It runs every
+CV-X-IF test that builds on the Phase-1 RTL (`2d1b07e68`) and on the working tree, and compares
+the verdict, the cycle count, the commit trace and the `[cdfg]` events. The targets are
+cv32a60x, cv32a65x and `cv64a6_imafdc_sv39_copro`. That last one is the 64-bit default with the
+example coprocessor switched on; the default itself builds none.
+
+```bash
+bash verif/regress/autoisa_direct_ci_phase1_diff.sh      # [--targets "..."] [--tests "..."]
+```
+
+It passes with `=== Phase-1 vs Phase-2 differential: PASS ===` and exit status 0. Exit 3 means
+a target was inconclusive, not gated or not applicable. Do not run it while the regression
+command runs: both use `work-ver/`. It swaps `core/cvxif_example/` and the two file lists to
+the Phase-1 versions while it runs, and restores them on any exit, Ctrl-C included, with a
+checksum check. With the default targets it leaves the cv32a65x Phase-2 model in `work-ver/`. Output is in
+`verif/sim/out_phase1_diff/` (`summary.txt`).
+
 Stage 4 needs PyYAML (in the venv) and the RISC-V assembler (`RISCV`). Stage 6 needs PyYAML and
 the synthesis tools of §4.7; it takes about 10 s and writes only to the git-ignored
 `pd/cdfg_timing/out/`.

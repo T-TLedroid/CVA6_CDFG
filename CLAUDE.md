@@ -106,6 +106,13 @@ python3 util/gen_cdfg_cfg.py --list     # ids, providers, .insn line per CDFG
 # multiplier (Yosys + Nangate45, open-source; ~10 s). Tables in pd/cdfg_timing/out/summary.md.
 python3 pd/cdfg_timing/cdfg_timing.py
 python3 pd/cdfg_timing/cdfg_timing.py --max-ratio 0.9   # the regression's check; exit 1 if over
+
+# Phase-1 vs Phase-2 differential (step 8; not in the default run, ~11 min, 6 core builds):
+# every buildable CV-X-IF test on the Phase-1 RTL (2d1b07e68) and the working tree, on
+# cv32a60x, cv32a65x and cv64a6_imafdc_sv39_copro (64-bit default + example coprocessor);
+# verdict, cycles, commit trace and [cdfg] events must be identical. Swaps core/cvxif_example
+# temporarily and restores it on any exit. Never run it alongside the regression command.
+bash verif/regress/autoisa_direct_ci_phase1_diff.sh
 ```
 
 It must stay green after every change to `core/cvxif_example/`, and
