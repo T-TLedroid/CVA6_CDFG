@@ -25,9 +25,12 @@ Spike must be provided by hand; see [`AUTOISA_DIRECT_CI_SETUP.md`](./AUTOISA_DIR
 
 Runs the unit TB + all directed/randomized/overlap tests (built with
 `+define+CDFG_EVENT_TRACE`) and writes `results/autoisa_direct_ci/{events,*** latency,overlap}.csv`.
-Phase 2 added three more stages to the same command: the provider contract self-test
+Phase 2 added four more stages to the same command: the provider contract self-test
 (`autoisa_direct_ci_provider_contract.sh`), the CDFG configuration checks
-(`autoisa_direct_ci_cfg.sh`) and the engine equivalence check (`autoisa_direct_ci_equiv.sh`).
+(`autoisa_direct_ci_cfg.sh`), the engine equivalence check (`autoisa_direct_ci_equiv.sh`) and
+the CDFG timing check (`autoisa_direct_ci_timing.sh`). Phase 2 step 7d added two full-core tests
+of the class encoding, `cvxif_cdfg_class` and `cvxif_cdfg_class_illegal`, and two CSVs from the
+first (`class_events.csv`, `class_latency.csv`); see the Phase-2 plan §0.
 Exit 0 only if every unit case, every directed test and all Phase-2 stages pass.
 
 The results in this document were measured on the Phase-1 engine. Phase 2 (step 3) has since
@@ -80,6 +83,12 @@ by driving the engine directly in the unit TB** (120 vectors, deterministic), no
 through the core. Directed `cvxif_cdfg_demo.S` passes (scheduling lets rs3 commit).
 A real fix lives in the core's rs3 forwarding/scoreboard, out of Phase-1 scope.
 
+> Phase 2 step 7d found a likely cause in the coprocessor rather than the core: on `cv32a65x`
+> it receives `NrRgprPorts = 6`, so its `NrRgprPorts == 3` guards are false and it accepts
+> without waiting for `rs_valid[2]`, while the core still stalls on rs3 and offers the
+> instruction again (design doc §5, "rs3 gating"). Not yet fixed, nor confirmed on
+> `cus_cdfg_demo` by a run.
+
 ### ⚠️ Structure
 The spec *suggests* three RTL files; all three blocks (queue / engine / result
 buffer + job state) live in one module (`cdfg_engine.sv`) for Phase-1's single
@@ -125,7 +134,8 @@ Item 4 (real, configurable CDFG datapaths) is now Phase 2: see
 current status. Multi-engine concurrency and items 1-3 are not in Phase 2 scope.
 
 1. Fix the core's CV-X-IF rs3 forwarding under RAW so randomized `cus_cdfg_demo`
-   can run through the full core (currently engine-direct only).
+   can run through the full core (currently engine-direct only). Likely cause found in Phase 2
+   step 7d: the coprocessor's `NrRgprPorts == 3` guards (§2 note, design doc §5).
 2. Full-core `commit_kill` generation + a controlled misprediction rollback test.
 3. Audit `copro_alu.sv` `NrRgprPorts==3` exact checks (cus_mac rs3).
 4. Multiple CDFG engines + per-engine dispatch; real AutoISA CDFG datapaths.

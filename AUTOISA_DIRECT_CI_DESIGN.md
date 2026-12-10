@@ -73,7 +73,9 @@ don't-care so all latency variants decode to a single opcode; the latency
 selector is read from the raw instruction in `instr_decoder.sv`. (Phase 2: since step 6
 the selector is the CDFG table's parameter field from `cdfg_decode()`, and since step 7c
 `instr_decoder.sv` no longer decodes these two instructions at all; the encodings below
-are still accepted, as legacy aliases in the table.)
+are still accepted, as legacy aliases in the table. Since step 7d the class encoding of the
+Phase-2 plan §7.1 runs through the core as well, with the macros `cus_delay_cls` /
+`cus_cdfg_demo_cls`.)
 
 ```
 DELAY      R-type:  funct7[6:3]=0000 (base) | funct7[2:0]=lat_sel | funct3=010 | opcode=1111011 (CUSTOM-3)
@@ -215,7 +217,8 @@ config, so other regressions are unaffected. See the project memory entry
 > Note: the pre-existing `copro_alu.sv` MAC unit has its own `NrRgprPorts == 3`
 > exact checks, so `cus_mac` with non-zero rs3 drops rs3 under the 6-port config.
 > This is out of scope (its test only checks `rs3=0` cases and still passes) but
-> is flagged for a future cleanup.
+> is flagged for a future cleanup. The same exact checks keep the coprocessor from waiting
+> for rs3 to be valid (§5, "rs3 gating", found in Phase 2 step 7d).
 
 ## 7. Protocol mapping to the tutorial
 
@@ -269,7 +272,8 @@ export DV_OPTS="--issrun_opts=+debug_disable=1+UVM_VERBOSITY=UVM_NONE"
 cd verif/sim
 python3 cva6.py --testlist=../tests/testlist_cvxif.yaml --test cvxif_cdfg_demo \
     --iss_yaml cva6.yaml --target cv32a65x --iss=$DV_SIMULATORS $DV_OPTS
-# likewise: --test cvxif_delay , --test cvxif_mac
+# likewise: --test cvxif_delay , --test cvxif_mac , --test cvxif_cdfg_class ,
+#           --test cvxif_cdfg_class_illegal
 ```
 
 The whole suite (unit testbench, all directed tests, CSV reports, and the Phase-2 stages:
