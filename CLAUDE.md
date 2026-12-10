@@ -111,11 +111,15 @@ python3 pd/cdfg_timing/cdfg_timing.py --max-ratio 0.9   # the regression's check
 It must stay green after every change to `core/cvxif_example/`, and
 `results/autoisa_direct_ci/*.csv` must stay byte-identical (`git status --short results/`)
 unless a change is meant to alter timing. `verif/tb/cvxif_cdfg/cdfg_engine_phase1_ref.sv` is
-the frozen Phase-1 engine the equivalence stage compares against; never edit it. Since Phase 2
+the frozen Phase-1 engine the equivalence stage compares against, and
+`verif/tb/cvxif_cdfg/cdfg_phase1_decode_ref_pkg.sv` the frozen Phase-1 decode table the
+configuration checks compare the legacy aliases against; never edit either. Since Phase 2
 step 3 the engine (`cdfg_engine.sv`) holds no datapath: computation lives in providers
 (`cdfg_prov_*.sv`) behind the provider contract. Since step 6 the engine carries the CDFG
 table index from `cdfg_decode()`, and `cdfg_dispatch.sv` starts the provider at that index
-(instances generated into `cdfg_prov_bank.sv`). Documents:
+(instances generated into `cdfg_prov_bank.sv`). Since step 7c the coprocessor decodes CDFG
+instructions with `cdfg_decode()` alone and answers them from the table; `instr_decoder.sv`
+decodes only the ALU instructions. Documents:
 
 - `AUTOISA_DIRECT_CI_TUTORIAL.md` (spec), `AUTOISA_DIRECT_CI_DESIGN.md`, `AUTOISA_DIRECT_CI_RESULTS.md` — Phase 1
 - `AUTOISA_DIRECT_CI_PHASE2_PLAN.md` — Phase 2 plan and current status (configuration-driven CDFG providers)

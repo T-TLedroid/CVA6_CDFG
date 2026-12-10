@@ -10,7 +10,9 @@
 #      rule, assembler round trip of the .insn templates and of the Phase-1
 #      macros, latency expressions against the measured Phase-1 CSVs;
 #   3. SystemVerilog consistency check (cdfg_cfg_check_tb.sv): the generated
-#      table agrees with cvxif_instr_pkg and the real instr_decoder.
+#      table against the real instr_decoder, bound once to the live
+#      cvxif_instr_pkg table and once to the frozen Phase-1 table
+#      (verif/tb/cvxif_cdfg/cdfg_phase1_decode_ref_pkg.sv).
 #
 # With --mutations (about 2 minutes, not part of the default regression) it also
 # proves the consistency check has teeth: seven deliberately wrong packages must
@@ -38,7 +40,8 @@ PKG="$REPO/core/cvxif_example/include/cdfg_cfg_pkg.sv"
 build_and_run() {
   rm -rf "$2"
   if ! "$VL" --binary --timing -j 4 -Mdir "$2" --top-module cdfg_cfg_check_tb \
-       "$REPO/core/cvxif_example/include/cvxif_instr_pkg.sv" "$1" \
+       "$REPO/core/cvxif_example/include/cvxif_instr_pkg.sv" \
+       "$TBDIR/cdfg_phase1_decode_ref_pkg.sv" "$1" \
        "$REPO/core/cvxif_example/instr_decoder.sv" "$TBDIR/cdfg_cfg_check_tb.sv" \
        -Wno-UNUSED -Wno-WIDTH -Wno-DECLFILENAME -Wno-TIMESCALEMOD -Wno-fatal -CFLAGS -O0 \
        > "$2.build.log" 2>&1; then
@@ -57,7 +60,7 @@ echo "--- generated package and provider bank are up to date ---"
 echo "--- generator tests ---"
 "$PY" util/test_gen_cdfg_cfg.py --require-toolchain || rc=1
 
-echo "--- consistency with cvxif_instr_pkg / instr_decoder ---"
+echo "--- consistency with instr_decoder: live table and frozen Phase-1 table ---"
 if build_and_run "$PKG" "$OBJDIR" && grep -q "cdfg_cfg_check\] PASS" <<<"$RUN_OUT"; then
   grep "cdfg_cfg_check\]" <<<"$RUN_OUT"
 else

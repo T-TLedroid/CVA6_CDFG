@@ -63,7 +63,6 @@ module cvxif_example_coprocessor
   // CDFG engine signals (decoupled Direct-CI substrate for cus_delay /
   // cus_cdfg_demo; see cdfg_engine.sv). cdfg_id is the result's CV-X-IF
   // transaction id; the CDFG's own id is cdfg_dec.id.
-  logic [2:0]      latency_sel;
   logic            is_cdfg_op;
   logic            cdfg_queue_free;
   logic            cdfg_push;
@@ -76,12 +75,13 @@ module cvxif_example_coprocessor
   logic            cdfg_we;
 
   // The offloaded instruction decoded against the CDFG table
-  // (config/cdfg/cdfg_table.yaml -> cdfg_cfg_pkg). A hit is a CDFG instruction:
-  // the coprocessor answers it from the table entry, not from instr_decoder
-  // (Phase-2 plan, decision 7), and the engine takes the job's provider (idx),
-  // name (id) and parameter field (param) from here (decision 6). Until step 7c
-  // instr_decoder still decodes the Phase-1 aliases as well; the simulation
-  // check further down compares the two answers on every alias issue cycle.
+  // (config/cdfg/cdfg_table.yaml -> cdfg_cfg_pkg). A hit is a CDFG instruction,
+  // in the class encoding or a Phase-1 legacy alias: the coprocessor answers it
+  // from the table entry (Phase-2 plan, decision 7), and the engine takes the
+  // job's provider (idx), name (id) and parameter field (param) from here
+  // (decision 6). instr_decoder decodes only the ALU instructions; a class
+  // instruction whose id is not in the table, or that sets a parameter bit its
+  // CDFG does not declare, misses both and is not accepted.
   cdfg_cfg_pkg::cdfg_dec_t cdfg_dec;
   assign cdfg_dec = cdfg_cfg_pkg::cdfg_decode(issue_req.instr);
 
@@ -171,7 +171,6 @@ module cvxif_example_coprocessor
       .register_i      (register),
       .registers_o     (registers),
       .opcode_o        (opcode),
-      .latency_sel_o   (latency_sel),
       .hartid_o        (issue_hartid),
       .id_o            (issue_id),
       .rd_o            (issue_rd)
@@ -207,33 +206,16 @@ module cvxif_example_coprocessor
   assign cdfg_push = is_cdfg_op && cdfg_rs_ready && cdfg_queue_free;
 
 `ifndef SYNTHESIS
-  // Simulation-only cross-check of the two decoders, until step 7c leaves
-  // cdfg_decode() as the only one. On every issue cycle, instr_decoder selects
-  // DELAY / CDFG_DEMO exactly when cdfg_decode() hits through a Phase-1 alias,
-  // and then both give the same answer: issue response, register-valid gating
-  // (cdfg_rs_ready, before the queue-free term that instr_decoder never sees),
-  // operands, job identity, operation name and latency field. Checked every
-  // issue cycle, not only on push, because the answer matters while the
-  // registers are not yet valid. Written as if/$fatal, not as an assertion: the
-  // core is built without assertions enabled (no --assert on the Verilator
-  // command).
-  logic phase1_cdfg;
-  assign phase1_cdfg = (opcode == cvxif_instr_pkg::DELAY) ||
-                       (opcode == cvxif_instr_pkg::CDFG_DEMO);
+  // Simulation-only check (Phase-2 plan, decision 9): instr_decoder and
+  // cdfg_decode() never both claim an offloaded instruction. The configuration
+  // check proves it statically for the tables (rule K6); this re-checks it on
+  // every issue cycle of the real core. Written as if/$fatal, not as an
+  // assertion: the core is built without assertions enabled (its build passes
+  // no --assert).
   always_ff @(posedge clk_i) begin
-    if (rst_ni && issue_valid &&
-        ((phase1_cdfg != (cdfg_dec.hit && cdfg_dec.is_alias)) ||
-         (phase1_cdfg &&
-          ((issue_resp != cdfg_issue_resp) || (issue_ready != cdfg_rs_ready) ||
-           (registers != cdfg_registers) || (issue_hartid != issue_req.hartid) ||
-           (issue_id != issue_req.id) || (issue_rd != issue_req.instr[11:7]) ||
-           (cdfg_cfg_pkg::CdfgCfg[cdfg_dec.idx].id != cdfg_dec.id) ||
-           (opcode.name() != cdfg_cfg_pkg::cdfg_name(cdfg_dec.id)) ||
-           (cdfg_dec.param != cdfg_cfg_pkg::cdfg_param_t'(latency_sel))))))
-      $fatal(1, "CDFG DECODE MISMATCH instr=%08h opcode=%s lat_sel=%0d resp=%0h ready=%0b | cdfg_decode hit=%0b alias=%0b idx=%0d id=%0d param=%0d resp=%0h ready=%0b | regs_equal=%0b",
-             issue_req.instr, opcode.name(), latency_sel, issue_resp, issue_ready,
-             cdfg_dec.hit, cdfg_dec.is_alias, cdfg_dec.idx, cdfg_dec.id, cdfg_dec.param,
-             cdfg_issue_resp, cdfg_rs_ready, registers == cdfg_registers);
+    if (rst_ni && issue_valid && cdfg_dec.hit && issue_resp.accept)
+      $fatal(1, "CDFG DECODE CLAIMED TWICE instr=%08h: instr_decoder opcode %s, cdfg_decode idx=%0d id=%0d",
+             issue_req.instr, opcode.name(), cdfg_dec.idx, cdfg_dec.id);
   end
 `endif
 

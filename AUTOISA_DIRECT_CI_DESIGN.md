@@ -70,7 +70,10 @@ Key invariants (tutorial §3.1, §4, §8):
 Latency is an instruction-immediate selector (tutorial §2.2 allows
 opcode/funct/immediate bits). The decode mask leaves the latency bits
 don't-care so all latency variants decode to a single opcode; the latency
-selector is read from the raw instruction in `instr_decoder.sv`.
+selector is read from the raw instruction in `instr_decoder.sv`. (Phase 2: since step 6
+the selector is the CDFG table's parameter field from `cdfg_decode()`, and since step 7c
+`instr_decoder.sv` no longer decodes these two instructions at all; the encodings below
+are still accepted, as legacy aliases in the table.)
 
 ```
 DELAY      R-type:  funct7[6:3]=0000 (base) | funct7[2:0]=lat_sel | funct3=010 | opcode=1111011 (CUSTOM-3)
@@ -165,9 +168,9 @@ results as soon as compute completes.
   answers the request itself, from the table entry: accept, `writeback` and
   `register_read`; `cdfg_rs_ready` waits for every register the CDFG reads (rs3 only with
   `NrRgprPorts == 3`); the engine gets those registers (others zero), and the job identity
-  straight from the request (hartid, transaction id, `rd = instr[11:7]`). Until step 7c
-  `instr_decoder` still decodes the Phase-1 aliases beside it, and a simulation-only check
-  compares the two answers on every alias issue cycle.
+  straight from the request (hartid, transaction id, `rd = instr[11:7]`). Since step 7c
+  `instr_decoder` decodes only the ALU instructions; a simulation-only check stops the run
+  if it and `cdfg_decode()` ever both claim an instruction.
 - **Accept pulse**: `cdfg_push = is_cdfg_op && cdfg_rs_ready && queue_free`.
 - **Result arbitration**: the ALU result is a single-cycle pulse with no buffer,
   so it takes priority; the CDFG result (buffered) is granted on any ALU-idle
@@ -228,9 +231,9 @@ only exercisable at module level — the remaining testbench work.
 - `verif/tests/custom/cv_xif/cvxif_delay.S`, `cvxif_cdfg_demo.S` — directed self-check tests.
 
 **Modified**
-- `core/cvxif_example/include/cvxif_instr_pkg.sv` — `DELAY`/`CDFG_DEMO` opcodes + entries.
-- `core/cvxif_example/instr_decoder.sv` — emits `latency_sel_o`.
-- `core/cvxif_example/cvxif_example_coprocessor.sv` — engine instance, issue routing, result arbiter, commit/backpressure wiring; since Phase 2 step 6 also `cdfg_decode()` of the instruction for the engine, and since step 7b the CDFG issue path that answers CDFG instructions from the table, with a simulation-only cross-check against the Phase-1 decoder.
+- `core/cvxif_example/include/cvxif_instr_pkg.sv` — `DELAY`/`CDFG_DEMO` opcodes + entries (Phase 2 step 7c removed the two entries; the opcode values stay for the frozen Phase-1 engine and the testbenches).
+- `core/cvxif_example/instr_decoder.sv` — emitted `latency_sel_o` (Phase 2 step 7c restored the upstream file).
+- `core/cvxif_example/cvxif_example_coprocessor.sv` — engine instance, issue routing, result arbiter, commit/backpressure wiring; since Phase 2 step 6 also `cdfg_decode()` of the instruction for the engine, and since step 7b the CDFG issue path that answers CDFG instructions from the table; since step 7c a simulation-only check that `instr_decoder` and `cdfg_decode()` never both claim an instruction.
 - `core/include/issue_stage.sv`, `core/issue_read_operands.sv`, `core/include/build_config_pkg.sv` — rs3 forwarding fixes.
 - `core/Flist.cva6`, `core/Flist.cva6_gate` — added `include/cdfg_cfg_pkg.sv`, `cdfg_engine.sv`, `cdfg_prov_delay.sv`, `cdfg_prov_demo.sv`, `cdfg_prov_bank.sv` and `cdfg_dispatch.sv`.
 - `verif/tests/custom/cv_xif/cvxif_macros.h` — `cus_delay` / `cus_cdfg_demo` macros.

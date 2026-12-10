@@ -17,7 +17,7 @@
 | 4 Provider `delay` | **Done** (2026-12-04) | `cdfg_prov_delay.sv`, wrapped by `cdfg_prov_legacy.sv`. Evidence below |
 | 5 Provider `cdfg_demo` | **Done** (2026-12-04) | `cdfg_prov_demo.sv`; `cdfg_prov_legacy.sv` now only selects between the two providers. Evidence below |
 | 6 Dispatcher | **Done** (2026-12-09) | `cdfg_dispatch.sv` + generated `cdfg_prov_bank.sv`; the engine carries `{idx, param}` from `cdfg_decode()`. Evidence below |
-| 7 Decoder generalization | **In progress** (planned 2026-12-09) | Plan in §4.1: four gated sub-steps 7a-7d. Decisions 7-11 in §7; decision 6 amended (the queue stores the CDFG id). 7a and 7b done (2026-12-09); evidence below |
+| 7 Decoder generalization | **In progress** (planned 2026-12-09) | Plan in §4.1: four gated sub-steps 7a-7d. Decisions 7-11 in §7; decision 6 amended (the queue stores the CDFG id). 7a, 7b and 7c done (2026-12-09); evidence below |
 | 8-15 | Not started | |
 
 **Evidence for step 3** (the refactor is required to change nothing observable):
@@ -115,18 +115,35 @@ observable).
     ... ready=0 ... ready=1`), a delay whose rs1 was still pending: the five tests do issue
     aliases while a register is not ready, and the gating comparison ran on those cycles.
 
+**Evidence for step 7c** (the Phase-1 decode goes; required to change nothing observable).
+- Full core: 5/5 tests `SUCCESS`, all 7 CSVs byte-identical, 332 unit checks; the core was
+  rebuilt and its warning list is identical to step 6c's. The new check (decision 9) stayed
+  silent in all five tests.
+- Configuration checks, re-pointed (decision 8): 343,420 checks on 75,056 instructions, 0
+  failed (before: 256,455 on 69,556; K6 now runs on every probe, and the frozen table is swept
+  as well as the live one). All seven package mutations are still caught, each by the same
+  rule (`--mutations`: K2, K1, K3, K4, K7, K8, K5). Generator tests 10/10.
+- `cvxif_instr_pkg.sv` now differs from its pre-Phase-1 form only in the two `opcode_t`
+  values; `instr_decoder.sv` is byte-identical to upstream (`211af02e5`).
+- Equivalence, contract self-test and timing: identical to 7a.
+- One-off break (decision 11): a twelfth `CoproInstr` entry overlapping the delay alias
+  stopped `cvxif_delay` at cycle 927, its first CDFG issue (`CDFG DECODE CLAIMED TWICE
+  instr=000526fb: instr_decoder opcode NOP, cdfg_decode idx=0 id=1`): the new check is
+  compiled in and reached. The file was restored and checked against its checksum.
+
 **State of the RTL.** Changed: `core/cvxif_example/cdfg_engine.sv` (lifecycle only since
 step 3; since step 6 the queue holds the table index and parameter field instead of the
 Phase-1 opcode and `lat_sel`, and it imports `cdfg_cfg_pkg` only; since step 7a it also holds
 the CDFG id),
 `core/cvxif_example/cvxif_example_coprocessor.sv` (since step 7b it answers every
 `cdfg_decode()` hit from the table and builds the engine's job from the request, decision 7;
-a simulation-only check compares that answer with the Phase-1 decoder's), new `cdfg_prov_delay.sv`, `cdfg_prov_demo.sv`,
+since 7c a simulation-only check stops the run if `instr_decoder` also claims such an
+instruction, decision 9), `include/cvxif_instr_pkg.sv` (7c: the `DELAY` / `CDFG_DEMO` entries
+are gone, their `opcode_t` values stay), `instr_decoder.sv` (7c: back to the upstream file),
+new `cdfg_prov_delay.sv`, `cdfg_prov_demo.sv`,
 `cdfg_dispatch.sv` and the generated `cdfg_prov_bank.sv`, the file lists (which now also
-carry `include/cdfg_cfg_pkg.sv`). `cdfg_prov_legacy.sv` is deleted. Unchanged: the Phase-1
-decoder (it still decodes the aliases until step 7c, but since 7b its answer reaches only the
-cross-check and the ALU, which ignores `DELAY` / `CDFG_DEMO`), the instruction package, all
-core files.
+carry `include/cdfg_cfg_pkg.sv`). `cdfg_prov_legacy.sv` is deleted. Unchanged: all core
+files.
 
 **Deviation from the step-3 row (and from the letter of decision 6).** `cdfg_id` and `job_seq`
 are *not* in the job record. Since step 6 the engine receives `cdfg_id` as a port, but only the
@@ -152,7 +169,7 @@ Steps 0-1 landed in commits `2d1b07e68` and `9dc08eacb`.
 Gates and notes for the next steps:
 1. **Equivalence stays on through step 8.** Step 7 must keep `autoisa_direct_ci_equiv.sh` green; it compares against `verif/tb/cvxif_cdfg/cdfg_engine_phase1_ref.sv`, a frozen copy of the Phase-1 engine that must not be edited. Its eleven mutations name source lines of the engine, `cdfg_dispatch.sv`, `cdfg_prov_delay.sv` and `cdfg_prov_demo.sv`; when those lines move, move the mutations with them rather than dropping them. An expected contract violation may name the checker that must catch it (`... C3 [cdfg_prov_demo]`). The script builds the RTL from its `RTL=(...)` list: add each new provider file there. The equivalence and unit testbenches convert their Phase-1 stimulus (opcode, `lat_sel`) into `{idx, id, param}` themselves; `param` is `lat_sel` zero-extended and must not be masked, because the equivalence testbench drives `CDFG_DEMO` with `lat_sel` 4-7 and its coverage floors require those jobs. Retire the reference when behaviour is changed on purpose (step 9 adds an instruction; the equivalence testbench only issues the two Phase-1 operations, so it can stay as long as their timing is meant to hold).
 2. **Every new provider** (done this way for `delay` and `demo` in steps 4/5) needs a table entry in `config/cdfg/cdfg_table.yaml` (the generator then instantiates it in `cdfg_prov_bank.sv` and checks that `core/cvxif_example/<provider>.sv` declares it), its file in `core/Flist.cva6`, `core/Flist.cva6_gate`, `Flist.cdfg` and the equivalence and contract scripts, and an entry in `cdfg_provider_contract_tb.sv` (instance, output mux, reference model, `min_latency()`, `legal_run` in the script). It gets a `cdfg_provider_checker` bound to it in `cdfg_tb.sv`, `cdfg_engine_equiv_tb.sv` and `cdfg_provider_contract_tb.sv` (Verilator 5.008 supports `bind`). Both current providers keep a 3-bit `lat_sel` and the 6-bit counter: the equivalence testbench drives `lat_sel` 0-7 for both operations, and the frozen Phase-1 engine handles all eight (decision 5).
-3. **Step 7 (§4.1):** the coprocessor's simulation-only cross-check (`cdfg_decode()` against the Phase-1 decoder, `cvxif_example_coprocessor.sv`) is widened in 7b, while both decoders still run, and removed in 7c together with `latency_sel` and the `DELAY` / `CDFG_DEMO` decode entries. The permanent check of decision 9 replaces it. Until 7c it must stay: it is the only run-time check of decision 6 inside the real core. Write any new run-time check as `if`/`$fatal`: the core is built without `--assert`, and Verilator reads a comment line that starts with the word "verilator" as a directive (one did, and broke the core build).
+3. **Step 7 (§4.1):** the coprocessor's simulation-only cross-check (`cdfg_decode()` against the Phase-1 decoder, `cvxif_example_coprocessor.sv`) was widened in 7b, while both decoders still ran, and removed in 7c together with `latency_sel` and the `DELAY` / `CDFG_DEMO` decode entries. The permanent check of decision 9 replaced it (`CDFG DECODE CLAIMED TWICE`). Write any new run-time check as `if`/`$fatal`: the core is built without `--assert`, and Verilator reads a comment line that starts with the word "verilator" as a directive (one did, and broke the core build).
 4. **Step 7:** `ACCEPT` already prints `cdfg_cfg_pkg::cdfg_name(id)` (step 6), so moving to class-encoded instructions does not change the trace format; the names are generated to equal the Phase-1 opcode names (`DELAY`, `CDFG_DEMO`).
 5. **Steps 11/12:** a delayed `ack` cannot be produced through the engine by any stimulus (the result buffer is always free when a job finishes). Keep testing it at provider level; do not plan an engine-level test for it.
 
@@ -173,7 +190,7 @@ Phase-1 regression still passes.
 |---|---|---|
 | Datapath is a case on `eng_q.opcode` (`DELAY`/`CDFG_DEMO`) inside the engine FSM; `E_RUN1/2/3` stages, `mul_q/addb_q/adda_q` registers are demo-specific | `cdfg_engine.sv` (`eng_result`, `E_RUN*`, `deposit_now`, trace `$display`) | Engine only does queue → dispatch → wait-for-provider-done → result buffer. Datapath state moves into providers |
 | Opcode list is a fixed 4-bit enum, one decode entry per op; `is_cdfg_op` is hand-written | `cvxif_instr_pkg.sv`, `cvxif_example_coprocessor.sv:86` | `cdfg_decode()`, generated from the config table, decides and `is_cdfg_op` is its hit; no CDFG uses an `opcode_t` value or a `CoproInstr` entry (decision 7, step 7) |
-| Latency-select bit position is per-opcode in a `case` | `instr_decoder.sv:77-84` | Per-CDFG `lat_field` / parameter-extraction rule in config |
+| Latency-select bit position is per-opcode in a `case` | `instr_decoder.sv:77-84` | Per-CDFG `lat_field` / parameter-extraction rule in config (done: `cdfg_decode()` extracts `param`; the `case` is gone since step 7c) |
 | rs-port usage hard-coded per decode entry (`register_read`) | `cvxif_instr_pkg.sv` | Derived from `operand_bindings` |
 | Trace/CSV keyed only by `id`; reused ids are ambiguous | `cdfg_engine.sv` trace, `cdfg_events_to_csv.py` | Add `cdfg_id` + per-accept `job_seq` |
 | Software macros, reference models, testbench vectors are per-op by hand | `cvxif_macros.h`, `cdfg_tb.sv`, `.c/.S` tests | Generated from the same config entry |
@@ -426,7 +443,7 @@ The existing demo is a fixed 3-stage mul/add/xor graph. The new CDFG should diff
 | Assembler | `.insn r NMADD, <id>, <params>, rd, rs1, rs2[, rs3]` | Standard R / R4 forms; assembled and decoded back by the generator tests. |
 
 Checked, not assumed:
-- No class or alias encoding overlaps any existing `CoproInstr` entry; the Phase-1 decoder accepts no class-encoded instruction (consistency testbench, rules K3/K6).
+- No class or alias encoding overlaps any `CoproInstr` entry, and the live decoder accepts no instruction `cdfg_decode()` matches (consistency testbench, rules K3/K6). Since step 7c the aliases are also checked against the frozen Phase-1 table (K1/K2/K4/K5).
 - For a <=2-operand CDFG the core still presents `x[instr[31:27]]` as rs3, but drops the dependency when the coprocessor answers `register_read[2]=0` (`core/issue_read_operands.sv`, the `~x_issue_resp_i.register_read[2]` branch). Read in the code; first exercised at run time in step 7.
 
 Known limits and the way out:

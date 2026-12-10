@@ -1,21 +1,31 @@
 // AutoISA Direct-CI Phase 2 -- consistency check of the generated CDFG
-// configuration package (cdfg_cfg_pkg, from config/cdfg/cdfg_table.yaml) against
-// the RTL that is the truth today: cvxif_instr_pkg::CoproInstr and the real
-// instr_decoder module.
+// configuration package (cdfg_cfg_pkg, from config/cdfg/cdfg_table.yaml).
+//
+// Since Phase-2 step 7c the coprocessor decodes CDFG instructions with
+// cdfg_decode() alone, and instr_decoder decodes only the ALU instructions of
+// cvxif_instr_pkg::CoproInstr. The table is checked against two decoders, both
+// the real instr_decoder module:
+//   live      bound to cvxif_instr_pkg::CoproInstr, as in cvxif_example_coprocessor;
+//   Phase-1   bound to the frozen Phase-1 table of cdfg_phase1_decode_ref_pkg
+//             (never edited), with its latency_sel rule. It keeps proving that
+//             every legacy alias decodes exactly as in Phase 1, so the Phase-1
+//             tests and their CSV reports stay a valid oracle.
 //
 // The check is generic: it iterates over CdfgCfg and never names a CDFG, so it
 // needs no edit when a CDFG is added to the table.
 //
-//   K1  every legacy alias is an existing CoproInstr entry (same instr and mask)
-//   K2  ... whose accept / writeback / register_read agree with the table
-//   K3  no table encoding overlaps a CoproInstr entry other than its own alias
-//       (the class encoding space is free today)
+//   K1  every legacy alias is a Phase-1 entry (same instr and mask)
+//   K2  ... whose opcode name and accept / writeback / register_read agree with
+//       the table
+//   K3  no table encoding (class or alias) overlaps a live CoproInstr entry, and
+//       no alias overlaps a Phase-1 entry other than its own
 //   K4  the Phase-1 decoder selects a CDFG opcode  <=>  cdfg_decode() reports an
 //       alias hit
-//   K5  on an alias hit: opcode name == cdfg_name(id), latency_sel == param,
-//       register_read and writeback agree
-//   K6  an instruction in the class encoding is not accepted by the Phase-1
-//       decoder
+//   K5  on an alias hit: Phase-1 opcode name == cdfg_name(id), Phase-1
+//       latency_sel == param, register_read and writeback agree
+//   K6  the live decoder accepts no instruction cdfg_decode() matches: the two
+//       never both claim an instruction (the coprocessor re-checks this on every
+//       issue cycle of the real core)
 //   K7  cdfg_decode() is self-consistent: at most one entry matches, id and
 //       param are the instruction's fields
 //   K8  inside the class opcode, an instruction hits iff its id is configured
@@ -26,8 +36,14 @@
 // "CFG CHECK FAIL <Kn> ..." lines.
 
 module cdfg_cfg_check_tb;
-  import cvxif_instr_pkg::*;
   import cdfg_cfg_pkg::*;
+
+  // Each decoder with its own table and types; referenced by package name only,
+  // because both packages define the same opcode names.
+  localparam int unsigned LiveNb = cvxif_instr_pkg::NbInstr;
+  localparam int unsigned P1Nb   = cdfg_phase1_decode_ref_pkg::NbInstr;
+  typedef cvxif_instr_pkg::opcode_t            live_opcode_t;
+  typedef cdfg_phase1_decode_ref_pkg::opcode_t p1_opcode_t;
 
   localparam int unsigned NrRgprPorts = 3;
 
@@ -55,21 +71,20 @@ module cdfg_cfg_check_tb;
   always #5 clk = ~clk;
 
   x_issue_req_t  issue_req;
-  x_issue_resp_t issue_resp;
   x_register_t   register;
-  registers_t    registers;
-  opcode_t       opcode;
-  logic [2:0]    latency_sel;
-  logic          issue_ready;
-  hartid_t       hartid;
-  id_t           id;
-  logic [4:0]    rd;
 
-  // The real Phase-1 decoder, bound exactly as in cvxif_example_coprocessor.
+  // The live decoder, bound exactly as in cvxif_example_coprocessor.
+  x_issue_resp_t live_resp;
+  live_opcode_t  live_opcode;
+  logic          live_ready;
+  registers_t    live_regs;
+  hartid_t       live_hartid;
+  id_t           live_id;
+  logic [4:0]    live_rd;
   instr_decoder #(
       .copro_issue_resp_t(cvxif_instr_pkg::copro_issue_resp_t),
-      .opcode_t          (cvxif_instr_pkg::opcode_t),
-      .NbInstr           (cvxif_instr_pkg::NbInstr),
+      .opcode_t          (live_opcode_t),
+      .NbInstr           (LiveNb),
       .CoproInstr        (cvxif_instr_pkg::CoproInstr),
       .NrRgprPorts       (NrRgprPorts),
       .hartid_t          (hartid_t),
@@ -78,21 +93,56 @@ module cdfg_cfg_check_tb;
       .x_issue_resp_t    (x_issue_resp_t),
       .x_register_t      (x_register_t),
       .registers_t       (registers_t)
-  ) i_dec (
+  ) i_live (
       .clk_i           (clk),
       .rst_ni          (1'b1),
       .issue_valid_i   (1'b1),
       .issue_req_i     (issue_req),
-      .issue_ready_o   (issue_ready),
-      .issue_resp_o    (issue_resp),
+      .issue_ready_o   (live_ready),
+      .issue_resp_o    (live_resp),
       .register_valid_i(1'b1),
       .register_i      (register),
-      .registers_o     (registers),
-      .opcode_o        (opcode),
-      .latency_sel_o   (latency_sel),
-      .hartid_o        (hartid),
-      .id_o            (id),
-      .rd_o            (rd)
+      .registers_o     (live_regs),
+      .opcode_o        (live_opcode),
+      .hartid_o        (live_hartid),
+      .id_o            (live_id),
+      .rd_o            (live_rd)
+  );
+
+  // The same module with the frozen Phase-1 table.
+  x_issue_resp_t p1_resp;
+  p1_opcode_t    p1_opcode;
+  logic          p1_ready;
+  registers_t    p1_regs;
+  hartid_t       p1_hartid;
+  id_t           p1_id;
+  logic [4:0]    p1_rd;
+  instr_decoder #(
+      .copro_issue_resp_t(cdfg_phase1_decode_ref_pkg::copro_issue_resp_t),
+      .opcode_t          (p1_opcode_t),
+      .NbInstr           (P1Nb),
+      .CoproInstr        (cdfg_phase1_decode_ref_pkg::CoproInstr),
+      .NrRgprPorts       (NrRgprPorts),
+      .hartid_t          (hartid_t),
+      .id_t              (id_t),
+      .x_issue_req_t     (x_issue_req_t),
+      .x_issue_resp_t    (x_issue_resp_t),
+      .x_register_t      (x_register_t),
+      .registers_t       (registers_t)
+  ) i_p1 (
+      .clk_i           (clk),
+      .rst_ni          (1'b1),
+      .issue_valid_i   (1'b1),
+      .issue_req_i     (issue_req),
+      .issue_ready_o   (p1_ready),
+      .issue_resp_o    (p1_resp),
+      .register_valid_i(1'b1),
+      .register_i      (register),
+      .registers_o     (p1_regs),
+      .opcode_o        (p1_opcode),
+      .hartid_o        (p1_hartid),
+      .id_o            (p1_id),
+      .rd_o            (p1_rd)
   );
 
   int unsigned n_check, n_fail, n_instr;
@@ -113,7 +163,7 @@ module cdfg_cfg_check_tb;
   endfunction
 
   // Is this Phase-1 opcode one of the configured CDFGs (by trace name)?
-  function automatic logic legacy_is_cdfg(input opcode_t op);
+  function automatic logic legacy_is_cdfg(input p1_opcode_t op);
     for (int unsigned i = 0; i < NbCdfg; i++)
       if (op.name() == cdfg_name(CdfgCfg[i].id)) return 1'b1;
     return 1'b0;
@@ -124,36 +174,42 @@ module cdfg_cfg_check_tb;
     for (int unsigned i = 0; i < NbCdfg; i++) begin
       int unsigned found;
       found = 0;
-      for (int unsigned k = 0; k < NbInstr; k++) begin
-        logic own_alias;
-        own_alias = CdfgCfg[i].has_alias && (CoproInstr[k].instr == CdfgCfg[i].alias_instr) &&
-                    (CoproInstr[k].mask == CdfgCfg[i].alias_mask);
-        if (own_alias) begin
+      // Against the frozen Phase-1 table: the alias is exactly one entry.
+      for (int unsigned k = 0; k < P1Nb; k++) begin
+        cdfg_phase1_decode_ref_pkg::copro_issue_resp_t e;
+        e = cdfg_phase1_decode_ref_pkg::CoproInstr[k];
+        if (CdfgCfg[i].has_alias && (e.instr == CdfgCfg[i].alias_instr) &&
+            (e.mask == CdfgCfg[i].alias_mask)) begin
           found++;
-          check(CoproInstr[k].resp.accept && (CoproInstr[k].resp.writeback == CdfgCfg[i].writeback)
-                && (CoproInstr[k].resp.register_read == CdfgCfg[i].register_read), "K2",
-                $sformatf("%s: alias writeback/register_read %0b/%03b, CoproInstr[%0d] has %0b/%03b",
+          check(e.resp.accept && (e.resp.writeback == CdfgCfg[i].writeback)
+                && (e.resp.register_read == CdfgCfg[i].register_read), "K2",
+                $sformatf("%s: alias writeback/register_read %0b/%03b, Phase-1 entry %0d has %0b/%03b",
                           cdfg_name(CdfgCfg[i].id), CdfgCfg[i].writeback,
-                          CdfgCfg[i].register_read, k, CoproInstr[k].resp.writeback,
-                          CoproInstr[k].resp.register_read));
-          check(CoproInstr[k].opcode.name() == cdfg_name(CdfgCfg[i].id), "K2",
-                $sformatf("%s: alias is CoproInstr[%0d], whose opcode is %s",
-                          cdfg_name(CdfgCfg[i].id), k, CoproInstr[k].opcode.name()));
-        end else begin
-          check(!overlap(CdfgCfg[i].instr, CdfgCfg[i].mask, CoproInstr[k].instr,
-                         CoproInstr[k].mask), "K3",
-                $sformatf("%s: class encoding overlaps CoproInstr[%0d] (%s)",
-                          cdfg_name(CdfgCfg[i].id), k, CoproInstr[k].opcode.name()));
-          if (CdfgCfg[i].has_alias)
-            check(!overlap(CdfgCfg[i].alias_instr, CdfgCfg[i].alias_mask, CoproInstr[k].instr,
-                           CoproInstr[k].mask), "K3",
-                  $sformatf("%s: legacy alias overlaps CoproInstr[%0d] (%s)",
-                            cdfg_name(CdfgCfg[i].id), k, CoproInstr[k].opcode.name()));
+                          CdfgCfg[i].register_read, k, e.resp.writeback, e.resp.register_read));
+          check(e.opcode.name() == cdfg_name(CdfgCfg[i].id), "K2",
+                $sformatf("%s: alias is Phase-1 entry %0d, whose opcode is %s",
+                          cdfg_name(CdfgCfg[i].id), k, e.opcode.name()));
+        end else if (CdfgCfg[i].has_alias) begin
+          check(!overlap(CdfgCfg[i].alias_instr, CdfgCfg[i].alias_mask, e.instr, e.mask), "K3",
+                $sformatf("%s: legacy alias overlaps Phase-1 entry %0d (%s)",
+                          cdfg_name(CdfgCfg[i].id), k, e.opcode.name()));
         end
       end
       if (CdfgCfg[i].has_alias)
-        check(found == 1, "K1", $sformatf("%s: legacy alias matches %0d CoproInstr entries, expected 1",
+        check(found == 1, "K1", $sformatf("%s: legacy alias matches %0d Phase-1 entries, expected 1",
                                           cdfg_name(CdfgCfg[i].id), found));
+      // Against the live table: no encoding of the CDFG overlaps any entry.
+      for (int unsigned k = 0; k < LiveNb; k++) begin
+        cvxif_instr_pkg::copro_issue_resp_t e;
+        e = cvxif_instr_pkg::CoproInstr[k];
+        check(!overlap(CdfgCfg[i].instr, CdfgCfg[i].mask, e.instr, e.mask), "K3",
+              $sformatf("%s: class encoding overlaps CoproInstr[%0d] (%s)",
+                        cdfg_name(CdfgCfg[i].id), k, e.opcode.name()));
+        if (CdfgCfg[i].has_alias)
+          check(!overlap(CdfgCfg[i].alias_instr, CdfgCfg[i].alias_mask, e.instr, e.mask), "K3",
+                $sformatf("%s: legacy alias overlaps CoproInstr[%0d] (%s)",
+                          cdfg_name(CdfgCfg[i].id), k, e.opcode.name()));
+      end
     end
   endtask
 
@@ -167,7 +223,7 @@ module cdfg_cfg_check_tb;
     #1;
     n_instr++;
     d       = cdfg_decode(instr);
-    legacy  = legacy_is_cdfg(opcode);
+    legacy  = legacy_is_cdfg(p1_opcode);
 
     n_match = 0;
     for (int unsigned i = 0; i < NbCdfg; i++) begin
@@ -181,7 +237,10 @@ module cdfg_cfg_check_tb;
 
     check(legacy == (d.hit && d.is_alias), "K4",
           $sformatf("instr %h: Phase-1 decoder opcode %s, cdfg_decode hit=%0b is_alias=%0b", instr,
-                    opcode.name(), d.hit, d.is_alias));
+                    p1_opcode.name(), d.hit, d.is_alias));
+    check(!(d.hit && live_resp.accept), "K6",
+          $sformatf("instr %h: cdfg_decode hit (id %0d) and the live decoder accepts it as %s",
+                    instr, d.id, live_opcode.name()));
 
     if (d.hit) begin
       check(d.id == CdfgCfg[d.idx].id, "K7", $sformatf("instr %h: id %0d but idx %0d", instr, d.id,
@@ -189,25 +248,24 @@ module cdfg_cfg_check_tb;
       check(d.param == (instr[31:25] & CdfgCfg[d.idx].param_mask), "K7",
             $sformatf("instr %h: param %b", instr, d.param));
       if (d.is_alias) begin
+        logic [2:0] p1_lat;
         n_alias_hit[d.idx]++;
-        check(opcode.name() == cdfg_name(d.id), "K5",
-              $sformatf("instr %h: Phase-1 opcode %s, table says %s", instr, opcode.name(),
+        p1_lat = cdfg_phase1_decode_ref_pkg::latency_sel(p1_opcode, instr);
+        check(p1_opcode.name() == cdfg_name(d.id), "K5",
+              $sformatf("instr %h: Phase-1 opcode %s, table says %s", instr, p1_opcode.name(),
                         cdfg_name(d.id)));
-        check((d.param[CdfgParamWidth-1:3] == '0) && (latency_sel == d.param[2:0]), "K5",
+        check((d.param[CdfgParamWidth-1:3] == '0) && (p1_lat == d.param[2:0]), "K5",
               $sformatf("instr %h (%s): Phase-1 latency_sel %0d, table param %0d", instr,
-                        cdfg_name(d.id), latency_sel, d.param));
-        check(issue_resp.accept && (issue_resp.register_read == CdfgCfg[d.idx].register_read) &&
-              (issue_resp.writeback == CdfgCfg[d.idx].writeback), "K5",
+                        cdfg_name(d.id), p1_lat, d.param));
+        check(p1_resp.accept && (p1_resp.register_read == CdfgCfg[d.idx].register_read) &&
+              (p1_resp.writeback == CdfgCfg[d.idx].writeback), "K5",
               $sformatf("instr %h (%s): Phase-1 accept/writeback/register_read %0b/%0b/%03b",
-                        instr, cdfg_name(d.id), issue_resp.accept, issue_resp.writeback,
-                        issue_resp.register_read));
+                        instr, cdfg_name(d.id), p1_resp.accept, p1_resp.writeback,
+                        p1_resp.register_read));
       end else begin
         n_class_hit[d.idx]++;
         check((instr[6:0] == CdfgClassOpcode) && (instr[14:12] == d.id), "K7",
               $sformatf("instr %h: class hit with id %0d", instr, d.id));
-        check(!issue_resp.accept && (opcode == ILLEGAL), "K6",
-              $sformatf("instr %h (class encoding of %s) is accepted by the Phase-1 decoder as %s",
-                        instr, cdfg_name(d.id), opcode.name()));
       end
     end
   endtask
@@ -267,8 +325,12 @@ module cdfg_cfg_check_tb;
       sweep_pattern(CdfgCfg[i].instr, CdfgCfg[i].mask);
       if (CdfgCfg[i].has_alias) sweep_pattern(CdfgCfg[i].alias_instr, CdfgCfg[i].alias_mask);
     end
-    for (int unsigned k = 0; k < NbInstr; k++)
-      repeat (500) probe(fill(CoproInstr[k].instr, CoproInstr[k].mask));
+    for (int unsigned k = 0; k < P1Nb; k++)
+      repeat (500) probe(fill(cdfg_phase1_decode_ref_pkg::CoproInstr[k].instr,
+                              cdfg_phase1_decode_ref_pkg::CoproInstr[k].mask));
+    for (int unsigned k = 0; k < LiveNb; k++)
+      repeat (500) probe(fill(cvxif_instr_pkg::CoproInstr[k].instr,
+                              cvxif_instr_pkg::CoproInstr[k].mask));
     sweep_class();
     repeat (50000) probe($urandom);
 
