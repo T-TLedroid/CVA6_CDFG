@@ -95,6 +95,10 @@ A real fix lives in the core's rs3 forwarding/scoreboard, out of Phase-1 scope.
 > into the rs3 of `cus_cdfg_demo`. On the Phase-1 RTL and on the Phase-2 RTL alike, the
 > instruction is accepted nine times, computes with rs3's old value, and the core hangs in
 > the second run. On `cv32a60x` (3 ports) it passes.
+> **Fixed in Phase 2 step R (2026-12-10).** The coprocessor's guards test `NrRgprPorts >= 3`
+> (Phase-2 plan §4.4, design doc §5). The reproducer passes on both targets with one `ACCEPT`
+> per CDFG instruction and runs in the regression command. Randomized `cus_cdfg_demo` through
+> the core is now possible but has not been written; the unit TB still covers it.
 
 ### ⚠️ Structure
 The spec *suggests* three RTL files; all three blocks (queue / engine / result
@@ -144,7 +148,9 @@ current status. Multi-engine concurrency and items 1-3 are not in Phase 2 scope.
 1. Fix CV-X-IF rs3 under RAW so randomized `cus_cdfg_demo` can run through the full core
    (currently engine-direct only). The cause sits in the coprocessor, not the core's forwarding:
    its `NrRgprPorts == 3` guards (found in Phase 2 step 7d, confirmed by `cvxif_cdfg_rs3_raw.S`
-   on 2026-12-10; §2 note, design doc §5).
+   on 2026-12-10; §2 note, design doc §5). *Fixed in Phase 2 step R; the randomized full-core
+   test is not written yet.*
 2. Full-core `commit_kill` generation + a controlled misprediction rollback test.
-3. Audit `copro_alu.sv` `NrRgprPorts==3` exact checks (cus_mac rs3).
+3. Audit `copro_alu.sv` `NrRgprPorts==3` exact checks (cus_mac rs3). *Done in Phase 2 step R:
+   all seven test `>= 3`.*
 4. Multiple CDFG engines + per-engine dispatch; real AutoISA CDFG datapaths.

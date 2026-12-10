@@ -21,7 +21,7 @@ Expected output of the one command:
 | Stage | Pass marker |
 |---|---|
 | `[1/6]` engine unit testbench | `[cdfg_tb] SUMMARY: 664 checks passed, 0 FAILED` (332 until Phase 2 step 9e added the varmul sections) |
-| `[2/6]` full core (cv32a65x) + CSV reports | nine `SUCCESS` lines: `cvxif_mac`, `cvxif_delay`, `cvxif_cdfg_demo`, `autoisa_direct_ci_correctness`, `autoisa_direct_ci_overlap`, `cvxif_cdfg_class`, `cvxif_cdfg_class_illegal`, `cvxif_cdfg_varmul`, `autoisa_direct_ci_varmul` |
+| `[2/6]` full core (cv32a65x) + CSV reports | ten `SUCCESS` lines: `cvxif_mac`, `cvxif_delay`, `cvxif_cdfg_demo`, `autoisa_direct_ci_correctness`, `autoisa_direct_ci_overlap`, `cvxif_cdfg_class`, `cvxif_cdfg_class_illegal`, `cvxif_cdfg_varmul`, `autoisa_direct_ci_varmul`, `cvxif_cdfg_rs3_raw` |
 | `[3/6]` provider contract self-test (Phase 2) | `PASS (cdfg_prov_ref, 20000 cycles, rules C1-C6 clean)`, eight `mutation N  caught by Cx  ok`, `PASS (cdfg_prov_delay, 200000 cycles, rules C1-C6 clean)`, `PASS (cdfg_prov_demo, 200000 cycles, rules C1-C6 clean)`, `PASS (cdfg_dispatch, 200000 cycles, rules C1-C6 clean)`, `PASS (cdfg_prov_varmul, 200000 cycles, rules C1-C6 clean)`, `=== provider contract self-test: PASS ===` |
 | `[4/6]` CDFG configuration checks (Phase 2) | `cdfg_cfg_pkg.sv is up to date`, `cdfg_prov_bank.sv is up to date`, `[gen_cdfg_cfg test] 12 passed, 0 failed, 0 skipped`, `[cdfg_cfg_check] PASS: ... 0 failed`, `=== CDFG configuration checks: PASS ===` |
 | `[5/6]` engine equivalence (Phase 2) | three `seed N PASS: 300000 cycles, outputs identical, event traces identical`, twelve `mutation ... rejected: ...  ok`, `=== engine equivalence: PASS ===` |

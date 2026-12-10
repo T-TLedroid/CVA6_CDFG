@@ -210,6 +210,7 @@ datapaths.
 |---:|---:|---|---:|
 | 2 (`delay`, `cdfg_demo`) | 0.37 in all three variants | `issue_req.instr[28]` -> `issue_ready` | 0.22 |
 | 3 (+ `varmul`, 2026-12-10) | 0.43 in all three variants | `issue_req.instr[13]` -> `issue_ready` | 0.25 |
+| 3, after the rs3 fix (step R, 2026-12-10) | 0.40 in all three variants | `issue_req.instr[14]` -> `issue_ready` | 0.23 |
 
 - `cdfg_decode()` compares the instruction with every entry's mask and then selects the CDFG
   or the ALU answer for `issue_ready`; that is the logic that grows with every table entry.
@@ -217,9 +218,13 @@ datapaths.
   bit compared with each CDFG's must-be-zero bits. With three it is `instr[13]` (bit 221),
   funct3[1] in the id field, which now separates ids 1, 2 and 3. The third entry added
   0.06 ns.
+- Step R made the coprocessor wait for rs3 on this configuration: `issue_ready` now also
+  depends on `register.rs_valid[2]` in the CDFG and the ALU path (the wrapper has 6 register
+  ports, as on cv32a65x, where the guards used to be false). The worst path still starts in
+  the instruction, now at `instr[14]` (bit 222), and is 0.03 ns shorter.
 - It is only the coprocessor's share: the path starts in core registers and ends in core
   registers, and the core logic on both sides is not measured. So there is no budget and no
-  check, only the trend. For scale, 0.43 ns is about a quarter of the core multiplier's path.
+  check, only the trend. For scale, 0.40 ns is about a quarter of the core multiplier's path.
 
 These numbers go stale as the RTL changes. Rerun the script to refresh them; every run of the
 regression command also rewrites `out/summary.md`. The tables above are not updated

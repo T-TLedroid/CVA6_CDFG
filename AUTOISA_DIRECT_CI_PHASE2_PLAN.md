@@ -22,7 +22,7 @@
 | Cleanup after step 8 | **Done** (2026-12-10) | Docs and test tooling, no behaviour change: the orphan `events.csv` / `latency.csv` removed, stage 2 writes to a fixed output directory, the step-8 rs3 note corrected, two engine comments. Evidence below |
 | Decode-path timing (after step 8) | **Done** (2026-12-10) | Report only: the coprocessor's issue path back to the core, `cdfg_decode()` -> `issue_ready`, 0.37 ns (0.22 of the core multiplier) with the 2-entry table; closes the timing README's step-7 item. Evidence below |
 | 9 Variable-latency provider | **Done** (2026-12-10) | §4.3; decisions 12-14 in §7. `varmul`, a shift-add multiply whose latency is the bit length of rs2, added as a table entry and a provider: no change to the engine, the dispatcher or the coprocessor; the RTL change is the provider and the two generated files (the file lists, scripts and tests needed hand edits, listed below the §4 table). Through the core (directed and randomized, latency checked against the table) and through the engine (unit testbench, 664 checks). Evidence below |
-| R rs3 fault | **Planned** (2026-12-10) | §4.4; decision 14. The coprocessor's `NrRgprPorts == 3` guards become `>= 3`; the differential's reference gets the same fix |
+| R rs3 fault | **Done** (2026-12-10) | §4.4; decision 14. The coprocessor's nine `NrRgprPorts == 3` guards test `>= 3`; `cvxif_cdfg_rs3_raw` passes and runs in the one command (ten full-core tests). The differential's reference gets the same fix: 28/28 pairs identical. Evidence below |
 | 10-15 | Not started | |
 
 **Evidence for step 3** (the refactor is required to change nothing observable):
@@ -498,6 +498,43 @@ step 9).
 - One command green (stage `[1/6]`: 664 checks); `results/` unchanged; all nine full-core
   tests keep their cycle and `ACCEPT` counts.
 
+**Evidence for step R** (the rs3 fault fixed; plan in §4.4).
+- R.1 (`767f0a8dd`): the nine guards. One command green; `results/` unchanged; the nine other
+  tests keep their cycle and `ACCEPT` counts. `cvxif_cdfg_rs3_raw` passes on cv32a65x after
+  1,637 cycles, with 17 `ACCEPT` for 17 CDFG instructions retired (6 delay, 11 demo). Before
+  the fix, one instruction was accepted nine times. The core warning list is identical
+  (136 lines). Timing: the 12 gated pairs are unchanged; the report-only issue path went from
+  0.43 to 0.40 ns (`pd/cdfg_timing/README.md`).
+- One-off breaks: `cvxif_cdfg_rs3_raw` on cv32a65x, the file restored from `HEAD` and its
+  sha256 checked.
+  - The coprocessor's CDFG guard back to `== 3`: `FAILED` at the cycle limit (2,000,013
+    cycles, tohost = 2147483647), 25 `ACCEPT` for 17 instructions. That is the symptom before
+    the fix.
+  - The seven `copro_alu.sv` guards back to `== 3`: `FAILED`, tohost = 8, case 3 only.
+  - The `instr_decoder.sv` guard back to `== 3`: still `SUCCESS`, and the commit trace and
+    events are byte-identical to the fixed run. A temporary `$display` showed why. Each of
+    case 3's two `cus_mac` (cold and warm run) is accepted 16 times with `rs_valid = 011`
+    while the divide runs, then once with `111`, and the core keeps only the last result.
+    The guard is what CV-X-IF requires (accept only once the registers read are valid), but
+    no test sees it missing. A checker on the CV-X-IF issue interface would; it is a
+    candidate for steps 11-12.
+- Step-8 differential, run alone on `767f0a8dd` against `2d1b07e68 + rs3 guard fix`
+  (8 places): PASS, 28/28 pairs identical. These are the 26 from before plus
+  `cvxif_cdfg_rs3_raw` on cv32a60x (1,876 cycles) and cv32a65x (1,637), so Phase 1 with the fix
+  passes it too. Both canaries fail on Phase 1, and the Phase-2-only tests pass. Every existing
+  test keeps its cycle count on every target, on both sides.
+- Footprint, against the 9d run saved in `tools/stepR_baseline/phase1_diff_9d`:
+  - cv32a60x and `cv64a6_imafdc_sv39_copro`: traces and events byte-identical, on both sides;
+  - cv32a65x: exactly `cvxif_cpi_diff`, `cvxif_cycle_count`, `cvxif_full` and `cvxif_mac`
+    differ, on both sides;
+  - in those tests all 1,525 R4 and `MAC` results with a nonzero rs3 now equal the value with
+    rs3, as on cv32a60x; before the fix, all of them were the value without rs3;
+  - not explained: `cvxif_full`'s three chained `ADD_RS3_R` (rd = rs3 = a2) are traced as
+    writing x10, and their values match the architectural ones on neither target, before or
+    after the fix. Phase 1 and Phase 2 agree on them. This is pre-existing behaviour of that
+    upstream test, the core or the tracer, and was not investigated; the replay does not
+    model it.
+
 **State of the RTL.** Changed: `core/cvxif_example/cdfg_engine.sv` (lifecycle only since
 step 3; since step 6 the queue holds the table index and parameter field instead of the
 Phase-1 opcode and `lat_sel`, and it imports `cdfg_cfg_pkg` only; since step 7a it also holds
@@ -505,8 +542,10 @@ the CDFG id),
 `core/cvxif_example/cvxif_example_coprocessor.sv` (since step 7b it answers every
 `cdfg_decode()` hit from the table and builds the engine's job from the request, decision 7;
 since 7c a simulation-only check stops the run if `instr_decoder` also claims such an
-instruction, decision 9), `include/cvxif_instr_pkg.sv` (7c: the `DELAY` / `CDFG_DEMO` entries
-are gone, their `opcode_t` values stay), `instr_decoder.sv` (7c: back to the upstream file),
+instruction, decision 9; step R: it waits for rs3 whenever `NrRgprPorts >= 3`),
+`include/cvxif_instr_pkg.sv` (7c: the `DELAY` / `CDFG_DEMO` entries are gone, their `opcode_t`
+values stay), `instr_decoder.sv` (7c: back to the upstream file; step R: its rs3 guard),
+`copro_alu.sv` (step R: its seven rs3 guards),
 new `cdfg_prov_delay.sv`, `cdfg_prov_demo.sv`, `cdfg_prov_varmul.sv` (step 9),
 `cdfg_dispatch.sv` and the generated `cdfg_prov_bank.sv`, the file lists (which now also
 carry `include/cdfg_cfg_pkg.sv`). `cdfg_prov_legacy.sv` is deleted. Unchanged: all core
@@ -1066,7 +1105,7 @@ Decision 14 gives the fix a step of its own. Checked before planning:
   versions drop it:
   - `cvxif_cpi_diff`: 240 instructions;
   - `cvxif_cycle_count`: 1,280;
-  - `cvxif_full`: 6;
+  - `cvxif_full`: 7 (4 R4 and 3 `ADD_RS3_R`; this said 6 until the step-R evidence);
   - `cvxif_mac`: 1.
 
   None of these tests checks those results, so all pass today. On cv32a60x every one of these
@@ -1172,6 +1211,10 @@ The existing demo is a fixed 3-stage mul/add/xor graph. The new CDFG should diff
    *Decided 2026-12-10 (decision 14): fixed in a step of its own after step 9.* The coprocessor
    receives only `NrRgprPorts`, not `NrIssuePorts`, so the fix inside `core/cvxif_example/`
    is likely `>= 3` guards, as `cdfg_engine.sv` already has; that is planned with the step.
+   *Fixed in step R (2026-12-10, §4.4):* the nine guards test `>= 3`. `cvxif_cdfg_rs3_raw` is a
+   regression test in the one command and a pair of the differential, whose Phase-1 reference
+   gets the same fix. Randomized full-core tests of `cus_cdfg_demo` are now possible; none is
+   written yet.
 4. **Timing/area of the dispatch mux** is irrelevant for simulation but should be noted for
    later synthesis; keep provider outputs registered.
 5. **Scope creep.** Runtime interpretation of arbitrary graphs and multi-engine concurrency are

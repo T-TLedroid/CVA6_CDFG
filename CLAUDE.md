@@ -89,7 +89,7 @@ make clean
 ### AutoISA Direct-CI (CV-X-IF CDFG engine)
 
 ```bash
-# The one regression command: engine unit TB (664 checks), 9 full-core tests on cv32a65x
+# The one regression command: engine unit TB (664 checks), 10 full-core tests on cv32a65x
 # with CSV reports, and the Phase-2 stages: provider contract self-test, CDFG
 # configuration checks, engine equivalence against the frozen Phase-1 engine, and the
 # timing check (every provider and the engine at most 0.9 of the core multiplier's
@@ -111,17 +111,20 @@ python3 pd/cdfg_timing/cdfg_timing.py --max-ratio 0.9   # the regression's check
 # Phase-1 vs Phase-2 differential (step 8; not in the default run, ~12-14 min, 6 core builds):
 # every buildable CV-X-IF test on the Phase-1 RTL (2d1b07e68) and the working tree, on
 # cv32a60x, cv32a65x and cv64a6_imafdc_sv39_copro (64-bit default + example coprocessor);
-# verdict, cycles, commit trace and [cdfg] events must be identical. Swaps core/cvxif_example
+# verdict, cycles, commit trace and [cdfg] events must be identical. Since step R the
+# Phase-1 side gets the rs3 guard fix (see below). Swaps core/cvxif_example
 # temporarily and restores it on any exit. Never run it alongside the regression command.
 bash verif/regress/autoisa_direct_ci_phase1_diff.sh
 ```
 
-Known fault, confirmed and not fixed: on cv32a65x the coprocessor gets `NrRgprPorts = 6`, so
-its `NrRgprPorts == 3` guards are false. It accepts rs3-reading instructions before rs3 is
-valid, and its ALU drops rs3. The reproducer is `verif/tests/custom/cv_xif/cvxif_cdfg_rs3_raw.S`,
-disabled in `testlist_cvxif.yaml`; it fails on cv32a65x and passes on cv32a60x. See design doc §5.
+The rs3 fault is fixed (Phase 2 step R). On cv32a65x the coprocessor gets `NrRgprPorts = 6`,
+which made its `NrRgprPorts == 3` guards false: it accepted rs3-reading instructions before rs3
+was valid, and its ALU dropped rs3. The nine guards now test `>= 3`.
+`verif/tests/custom/cv_xif/cvxif_cdfg_rs3_raw.S` is the regression test, run in the one command.
+The step-8 differential gives its Phase-1 reference the same fix (`--ref-patch none` turns
+that off). See design doc §5 and the Phase-2 plan §4.4.
 
-It must stay green after every change to `core/cvxif_example/`, and
+The one regression command must stay green after every change to `core/cvxif_example/`, and
 `results/autoisa_direct_ci/*.csv` must stay byte-identical (`git status --short results/`)
 unless a change is meant to alter timing. `verif/tb/cvxif_cdfg/cdfg_engine_phase1_ref.sv` is
 the frozen Phase-1 engine the equivalence stage compares against, and

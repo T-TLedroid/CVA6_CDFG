@@ -172,25 +172,26 @@ results as soon as compute completes.
   `copro_alu` is inert for the new opcodes (its `case` hits `default`, `valid=0`).
 - **CDFG issue path** (Phase 2 step 7b, plan decision 7): on a table hit the coprocessor
   answers the request itself, from the table entry: accept, `writeback` and
-  `register_read`; `cdfg_rs_ready` waits for every register the CDFG reads (rs3 only with
-  `NrRgprPorts == 3`); the engine gets those registers (others zero), and the job identity
+  `register_read`; `cdfg_rs_ready` waits for every register the CDFG reads (rs3 whenever
+  `NrRgprPorts >= 3`, since Phase 2 step R); the engine gets those registers (others zero), and the job identity
   straight from the request (hartid, transaction id, `rd = instr[11:7]`). Since step 7c
   `instr_decoder` decodes only the ALU instructions; a simulation-only check stops the run
   if it and `cdfg_decode()` ever both claim an instruction. Since step 7d the class encoding
   (opcode NMADD, CDFG id in funct3) runs through the real core as well as the Phase-1
   aliases (`cvxif_cdfg_class.S`); an id the table does not configure, or an undeclared
   parameter bit, raises an illegal-instruction exception (`cvxif_cdfg_class_illegal.S`).
-- **rs3 gating on `cv32a65x`** (found in step 7d, **confirmed 2026-12-10**, not fixed):
-  `ariane.sv` passes the core's `NrRgprPorts`, which is 6 on this superscalar target
-  (3 registers per instruction x 2 issue ports), so every `NrRgprPorts == 3` guard in the
-  coprocessor (`instr_decoder`, the CDFG issue path, `copro_alu`) is false. The coprocessor
+- **rs3 gating on `cv32a65x`** (found in step 7d, confirmed 2026-12-10, **fixed in Phase 2
+  step R**, plan §4.4): `ariane.sv` passes the core's `NrRgprPorts`, which is 6 on this
+  superscalar target (3 registers per instruction x 2 issue ports). Before the fix, every
+  `NrRgprPorts == 3` guard in the coprocessor (`instr_decoder`, the CDFG issue path,
+  `copro_alu`) was false there. The coprocessor
   never waits for `rs_valid[2]`. The core, in contrast, keeps stalling on a pending rs3 that
   `register_read[2]` asks for, and does not ack the issue, so it presents the instruction
   again; the coprocessor then accepts it again. A step-7d break first showed this with a
   delay forced to read rs3 behind a divide: four `ACCEPT`s of one instruction.
-  The reproducer `verif/tests/custom/cv_xif/cvxif_cdfg_rs3_raw.S` (disabled in the testlist)
-  puts a long divide into the rs3 of `cus_cdfg_demo` and of `cus_mac`. Its results on
-  cv32a65x, identical on the Phase-1 RTL (`2d1b07e68`) and the Phase-2 RTL:
+  The reproducer `verif/tests/custom/cv_xif/cvxif_cdfg_rs3_raw.S` puts a long divide into
+  the rs3 of `cus_cdfg_demo` and of `cus_mac`. Its results on cv32a65x before the fix,
+  identical on the Phase-1 RTL (`2d1b07e68`) and the Phase-2 RTL:
   - `cus_cdfg_demo` (CDFG path): one instruction is accepted nine times while the divide
     runs. `rd` receives the value computed with rs3's **old** value: `0x0033bb66` against
     `0x0074ab66` with the divide's. In the warm second run the core stops committing, and
@@ -202,12 +203,18 @@ results as soon as compute completes.
   On cv32a60x (`NrRgprPorts = 3`) every case passes, with one `ACCEPT` per CDFG instruction.
   This accounts for the Phase-1 "rs3 unreliable under RAW" limitation (results doc §2): the
   coprocessor computes with whatever rs3 holds before its producer finishes, a coprocessor
-  fault rather than one in the core's forwarding. (Phase 1's randomized test was not rerun.) The likely fix is the one Phase 1 made in the
-  core (§6): test registers per instruction, `NrRgprPorts / NrIssuePorts == 3`, or pass that
-  number to the coprocessor. It changes when `cus_cdfg_demo` and `cus_mac` issue on
-  cv32a65x, so it is a decision of its own (plan §6 risk 3). The regression's tests are
-  unaffected: in each of them the number of `ACCEPT`s equals the number of CDFG instructions
-  retired, which an early accept would break.
+  fault rather than one in the core's forwarding. (Phase 1's randomized test was not rerun.)
+
+  **The fix (Phase 2 step R):** the nine guards test `NrRgprPorts >= 3`: one in the CDFG
+  issue path, one in `instr_decoder.sv` (ALU issue), seven in `copro_alu.sv`. With CV-X-IF
+  the core has 3 ports or, dual-issue, 6, and sends 3 registers per instruction either way,
+  rs3 in slot 2. So `>= 3` holds exactly when an instruction carries rs3; `cdfg_engine.sv`
+  already tested it that way. The reproducer is now a regression test in the one command:
+  every case passes on cv32a65x and cv32a60x, with one `ACCEPT` per CDFG instruction. The
+  values change on cv32a65x where an ALU instruction reads a nonzero rs3, which four upstream
+  tests do without checking the result (plan §4.4). The step-8 differential gives its
+  Phase-1 reference the same fix. Passing `NrRgprPorts / NrIssuePorts` from `ariane.sv`
+  would have been the alternative; it changes a file outside `core/cvxif_example/`.
 - **Accept pulse**: `cdfg_push = is_cdfg_op && cdfg_rs_ready && queue_free`.
 - **Result arbitration**: the ALU result is a single-cycle pulse with no buffer,
   so it takes priority; the CDFG result (buffered) is granted on any ALU-idle
@@ -234,11 +241,10 @@ These conditions are equivalent for every existing (non-CV-X-IF-superscalar)
 config, so other regressions are unaffected. See the project memory entry
 `cvxif-rs3-forwarding-superscalar-bug` for the full debugging trail.
 
-> Note: the pre-existing `copro_alu.sv` MAC unit has its own `NrRgprPorts == 3`
-> exact checks, so `cus_mac` with non-zero rs3 drops rs3 under the 6-port config
-> (confirmed on cv32a65x by `cvxif_cdfg_rs3_raw.S`, case 3).
-> This is out of scope (its test only checks `rs3=0` cases and still passes) but
-> is flagged for a future cleanup. The same exact checks keep the coprocessor from waiting
+> Note: the pre-existing `copro_alu.sv` MAC unit had its own `NrRgprPorts == 3`
+> exact checks, so `cus_mac` with non-zero rs3 dropped rs3 under the 6-port config
+> (confirmed on cv32a65x by `cvxif_cdfg_rs3_raw.S`, case 3). Fixed in Phase 2 step R
+> (`>= 3`, §5), together with the same exact checks that kept the coprocessor from waiting
 > for rs3 to be valid (§5, "rs3 gating", found in Phase 2 step 7d, confirmed 2026-12-10).
 
 ## 7. Protocol mapping to the tutorial
@@ -282,7 +288,8 @@ a delay/varmul/demo queue and 132 randomized vectors.
 
 **Modified**
 - `core/cvxif_example/include/cvxif_instr_pkg.sv` — `DELAY`/`CDFG_DEMO` opcodes + entries (Phase 2 step 7c removed the two entries; the opcode values stay for the frozen Phase-1 engine and the testbenches).
-- `core/cvxif_example/instr_decoder.sv` — emitted `latency_sel_o` (Phase 2 step 7c restored the upstream file).
+- `core/cvxif_example/instr_decoder.sv` — emitted `latency_sel_o` (Phase 2 step 7c restored the upstream file; step R changed its rs3 guard to `NrRgprPorts >= 3`).
+- `core/cvxif_example/copro_alu.sv` — the MAC unit (Phase 1); since Phase 2 step R its rs3 guards test `NrRgprPorts >= 3`.
 - `core/cvxif_example/cvxif_example_coprocessor.sv` — engine instance, issue routing, result arbiter, commit/backpressure wiring; since Phase 2 step 6 also `cdfg_decode()` of the instruction for the engine, and since step 7b the CDFG issue path that answers CDFG instructions from the table; since step 7c a simulation-only check that `instr_decoder` and `cdfg_decode()` never both claim an instruction.
 - `core/include/issue_stage.sv`, `core/issue_read_operands.sv`, `core/include/build_config_pkg.sv` — rs3 forwarding fixes.
 - `core/Flist.cva6`, `core/Flist.cva6_gate` — added `include/cdfg_cfg_pkg.sv`, `cdfg_engine.sv`, `cdfg_prov_delay.sv`, `cdfg_prov_demo.sv`, `cdfg_prov_varmul.sv`, `cdfg_prov_bank.sv` and `cdfg_dispatch.sv`.
@@ -303,7 +310,7 @@ python3 cva6.py --testlist=../tests/testlist_cvxif.yaml --test cvxif_cdfg_demo \
     --iss_yaml cva6.yaml --target cv32a65x --iss=$DV_SIMULATORS $DV_OPTS
 # likewise: --test cvxif_delay , --test cvxif_mac , --test cvxif_cdfg_class ,
 #           --test cvxif_cdfg_class_illegal , --test cvxif_cdfg_varmul ,
-#           --test autoisa_direct_ci_varmul
+#           --test autoisa_direct_ci_varmul , --test cvxif_cdfg_rs3_raw
 ```
 
 The whole suite (unit testbench, all directed tests, CSV reports, and the Phase-2 stages:
