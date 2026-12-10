@@ -414,6 +414,10 @@ step 9).
   warning list is identical to the baseline (136 lines), so the new file adds none. Gate: the
   one command green; `results/` unchanged; all seven tests keep their cycle and `ACCEPT`
   counts.
+- Step-8 differential, run alone on the committed tree (`97e56648f`): PASS, 26/26 pairs
+  identical, both canaries fail on Phase 1, and `summary.txt` is byte-identical to the run
+  verified at step 8. The 64-bit target (`cv64a6_imafdc_sv39_copro`) now builds the provider
+  at XLEN 64; no test there issues it (NMADD goes to the FPU on that core).
 
 **State of the RTL.** Changed: `core/cvxif_example/cdfg_engine.sv` (lifecycle only since
 step 3; since step 6 the queue holds the table index and parameter field instead of the
