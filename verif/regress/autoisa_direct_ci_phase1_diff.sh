@@ -10,8 +10,16 @@
 # core/Flist.cva6{,_gate}; swapping those three paths back reproduces the
 # Phase-1 hardware exactly (checked before anything runs).
 #
+# Since Phase-2 step R the reference also gets that step's rs3 guard fix
+# (plan §4.4): its "NrRgprPorts == 3" tests become ">= 3", 1 place in
+# instr_decoder.sv and 7 in copro_alu.sv (any other count stops the run). Without
+# it, the tests that use rs3 on cv32a65x (6 register ports) would differ only
+# because Phase 1 dropped rs3 there. --ref-patch none compares against the plain
+# reference.
+#
 #   bash verif/regress/autoisa_direct_ci_phase1_diff.sh
 #        [--targets "cv32a65x ..."] [--tests "cvxif_delay ..."] [--ref <commit>]
+#        [--ref-patch rs3|none]
 #
 # Targets: any cva6.py target, plus cv64a6_imafdc_sv39_copro: CVA6's 64-bit default
 # with one field changed, CoproType = COPRO_EXAMPLE. The default itself has
@@ -33,6 +41,7 @@
 # that is inconclusive, not gated or not applicable.
 
 REF=2d1b07e68
+REF_PATCH=rs3
 TARGETS="cv64a6_imafdc_sv39_copro cv32a60x cv32a65x"
 TESTS_OVERRIDE=""
 while [ $# -gt 0 ]; do
@@ -40,9 +49,15 @@ while [ $# -gt 0 ]; do
     --targets) TARGETS="$2"; shift 2 ;;
     --tests)   TESTS_OVERRIDE="$2"; shift 2 ;;
     --ref)     REF="$2"; shift 2 ;;
-    *) echo "usage: $0 [--targets \"t1 t2\"] [--tests \"test1 test2\"] [--ref <commit>]"; exit 1 ;;
+    --ref-patch) REF_PATCH="$2"; shift 2 ;;
+    *) echo "usage: $0 [--targets \"t1 t2\"] [--tests \"test1 test2\"] [--ref <commit>] [--ref-patch rs3|none]"; exit 1 ;;
   esac
 done
+case "$REF_PATCH" in
+  rs3)  REF_DESC="$REF + rs3 guard fix" ;;
+  none) REF_DESC="$REF" ;;
+  *)    echo "Error: --ref-patch must be rs3 or none"; exit 1 ;;
+esac
 
 [ -n "${RISCV:-}" ] || { echo "Error: RISCV variable undefined (activate the venv: source .venv/bin/activate -- see AUTOISA_DIRECT_CI_SETUP.md)"; exit 1; }
 [ -n "${UVM_VERBOSITY:-}" ] || UVM_VERBOSITY=UVM_NONE
@@ -91,12 +106,11 @@ u.derive_config(sys.argv[2], sys.argv[3], [("*CoproType", "config_pkg::COPRO_EXA
 # offloaded: only the CUSTOM-3 tests are compared, and cvxif_full (R4 and
 # compressed custom instructions) is 32-bit only. Disabled in the testlist
 # (iterations: 0) and so not run: cvxif_s_mode / cvxif_u_mode (their instructions
-# were removed in upstream CVXIF 1.0.0) and cvxif_cdfg_rs3_raw (reproducer of the
-# rs3 fault: fails on cv32a65x; after enabling it, run it with
-# --targets "cv32a60x cv32a65x" --tests cvxif_cdfg_rs3_raw).
+# were removed in upstream CVXIF 1.0.0). cvxif_cdfg_rs3_raw (step R) is a pair: the
+# reference with the rs3 guard fix must pass it too.
 PAIRS32="cvxif_add_nop cvxif_full cvxif_mac cvxif_delay cvxif_cdfg_demo
          autoisa_direct_ci_correctness autoisa_direct_ci_overlap cvxif_cycle_count
-         cvxif_cpi_diff cvxif_add_curve cvxif_frontend_probe"
+         cvxif_cpi_diff cvxif_add_curve cvxif_frontend_probe cvxif_cdfg_rs3_raw"
 P2ONLY32="cvxif_cdfg_class cvxif_cdfg_class_illegal cvxif_cdfg_varmul autoisa_direct_ci_varmul"
 CANARY32="cvxif_cdfg_class"                   # must fail on Phase 1: it cannot decode the class
 PAIRS64="cvxif_add_nop cvxif_delay autoisa_direct_ci_correctness autoisa_direct_ci_overlap"
@@ -164,9 +178,25 @@ restore() {
     exit 2
   fi
 }
+# patch_ref: step R's rs3 guard fix in the reference (see the header). The
+# reference has 8 places, the working tree 9: Phase 1 decoded CDFGs in
+# instr_decoder.sv (one guard for both paths), and its engine already tested >= 3.
+REF_PATCH_SPEC=("core/cvxif_example/instr_decoder.sv:1" "core/cvxif_example/copro_alu.sv:7")
+patch_ref() {
+  [ "$REF_PATCH" = rs3 ] || return 0
+  local spec f n c
+  for spec in "${REF_PATCH_SPEC[@]}"; do
+    f=${spec%:*}; n=${spec##*:}
+    c=$(grep -o 'NrRgprPorts == 3' "$f" | wc -l)
+    [ "$c" = "$n" ] || { echo "$P Error: $f at $REF has $c 'NrRgprPorts == 3', expected $n"; return 1; }
+    sed -i 's/NrRgprPorts == 3/NrRgprPorts >= 3/g' "$f"
+  done
+  echo "$P reference patched: rs3 guard fix (8 places)"
+}
 swap_to_ref() {
   git restore --source="$REF" --worktree -- "${SWAP_PATHS[@]}" || { echo "$P Error: git restore failed"; restore; exit 1; }
   SWAPPED=1
+  patch_ref || { restore; exit 1; }
   echo "$P RTL swapped to $REF ($(find core/cvxif_example -name '*.sv' | wc -l) .sv files in core/cvxif_example)"
 }
 # cva6.py starts make / Verilator / the simulator in sessions of their own
@@ -280,7 +310,7 @@ same_run() {  # same_run <target> <test> <versionA> <versionB> <sfxB>
 }
 
 # ---------------------------------------------------------------------- main
-echo "=== AutoISA Direct-CI: Phase-1 ($REF) vs working-tree RTL ==="
+echo "=== AutoISA Direct-CI: Phase-1 ($REF_DESC) vs working-tree RTL ==="
 echo "    targets: $TARGETS"
 RC=0; SOFT=0
 SUMMARY="$OUT/summary.txt"
@@ -317,7 +347,7 @@ for T in $TARGETS; do
   fi
 
   {
-    echo "== $T   (phase1 = $REF, phase2 = working tree)"
+    echo "== $T   (phase1 = $REF_DESC, phase2 = working tree)"
     [ "$CFG" != "$CTARGET" ] && echo "   derived: $CTARGET with CoproType = COPRO_EXAMPLE (${CFG}_config_pkg.sv)"
     echo "   model phase1: ${MODEL_STATE[$T|phase1]:-not built}   model phase2: ${MODEL_STATE[$T|phase2]:-not built}"
     printf "   %-32s %-20s %-20s %s\n" test phase1 phase2 result

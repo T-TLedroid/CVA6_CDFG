@@ -100,10 +100,12 @@ module cvxif_example_coprocessor
       cdfg_issue_resp.accept        = 1'b1;
       cdfg_issue_resp.writeback     = cdfg_cfg_pkg::CdfgCfg[cdfg_dec.idx].writeback;
       cdfg_issue_resp.register_read = cdfg_cfg_pkg::CdfgCfg[cdfg_dec.idx].register_read;
+      // rs3 is slot 2 whenever NrRgprPorts >= 3: the core has 3 ports, or 6 on a
+      // dual-issue core (cv32a65x), and sends 3 registers per instruction either way.
       cdfg_rs_ready =
           (~cdfg_issue_resp.register_read[0] || register.rs_valid[0]) &&
           (~cdfg_issue_resp.register_read[1] || register.rs_valid[1]) &&
-          (NrRgprPorts == 3 ? (~cdfg_issue_resp.register_read[2] || register.rs_valid[2]) : 1'b1);
+          (NrRgprPorts >= 3 ? (~cdfg_issue_resp.register_read[2] || register.rs_valid[2]) : 1'b1);
       for (int unsigned j = 0; j < NrRgprPorts; j++) begin
         cdfg_registers[j] = cdfg_issue_resp.register_read[j] ? register.rs[j] : '0;
       end

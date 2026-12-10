@@ -9,13 +9,13 @@
 #
 #----------------------------------------------------------------------------------
 #
-# Reproducer for the rs3 fault (AUTOISA_DIRECT_CI_DESIGN.md §5, "rs3 gating";
-# AUTOISA_DIRECT_CI_PHASE2_PLAN.md §6 risk 3). On cv32a65x the coprocessor gets
-# NrRgprPorts = 6 (3 registers x 2 issue ports), so every "NrRgprPorts == 3"
-# guard in it is false: it never waits for rs_valid[2], and its ALU drops rs3.
-# An instruction that reads rs3 while rs3 still waits for a long divide is then
-# accepted before rs3 is valid. On cv32a60x (NrRgprPorts = 3) every case must
-# pass.
+# Regression test for the rs3 fault (AUTOISA_DIRECT_CI_DESIGN.md §5, "rs3 gating";
+# AUTOISA_DIRECT_CI_PHASE2_PLAN.md §6 risk 3 and §4.4), fixed in Phase 2 step R.
+# On cv32a65x the coprocessor gets NrRgprPorts = 6 (3 registers x 2 issue
+# ports). Its guards tested "NrRgprPorts == 3", which was false there: it never
+# waited for rs_valid[2], and its ALU dropped rs3. An instruction that reads rs3
+# while rs3 still waits for a long divide was then accepted before rs3 was valid.
+# The guards now test ">= 3". Every case must pass on cv32a65x and cv32a60x.
 #
 # It uses the Phase-1 encodings (cus_cdfg_demo, cus_delay, cus_mac, cus_add), so
 # the Phase-1 RTL runs it as well.
@@ -32,8 +32,8 @@
 # The follow-on checks catch a second effect of an early accept: the core
 # presents the stalled instruction again and the coprocessor accepts it again,
 # so extra results with the same transaction id can reach a later instruction.
-# Observed on cv32a65x (2026-12-10), identically on the Phase-1 RTL (2d1b07e68)
-# and the Phase-2 RTL: case 3 fails (the ALU drops rs3); in case 5 one
+# Observed on cv32a65x before the fix (2026-12-10), identically on the Phase-1
+# RTL (2d1b07e68) and the Phase-2 RTL: case 3 fails (the ALU drops rs3); in case 5 one
 # instruction is accepted nine times, rd gets the value computed with the old
 # rs3, and the core stops committing in the second run (the testbench ends the
 # test at its cycle limit, tohost = 2147483647). The MAC case runs first because

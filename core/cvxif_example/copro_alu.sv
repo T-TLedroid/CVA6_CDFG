@@ -10,6 +10,8 @@
 module copro_alu
   import cvxif_instr_pkg::*;
 #(
+    // 2, 3, or 6 on a dual-issue core (cv32a65x), which still sends 3 registers per
+    // instruction: rs3 is registers_i[2] whenever NrRgprPorts >= 3.
     parameter int unsigned NrRgprPorts = 2,
     parameter int unsigned XLEN = 32,
     parameter type hartid_t = logic,
@@ -135,7 +137,7 @@ module copro_alu
         we_n     = 1'b1;
       end
       cvxif_instr_pkg::MADD_RS3_R4: begin
-        result_n = NrRgprPorts == 3 ? (registers_i[0] + registers_i[1] + registers_i[2]) : (registers_i[0] + registers_i[1]);
+        result_n = NrRgprPorts >= 3 ? (registers_i[0] + registers_i[1] + registers_i[2]) : (registers_i[0] + registers_i[1]);
         hartid_n = hartid_i;
         id_n = id_i;
         valid_n = 1'b1;
@@ -143,7 +145,7 @@ module copro_alu
         we_n = 1'b1;
       end
       cvxif_instr_pkg::MSUB_RS3_R4: begin
-        result_n = NrRgprPorts == 3 ? (registers_i[0] - registers_i[1] - registers_i[2]) : (registers_i[0] - registers_i[1]);
+        result_n = NrRgprPorts >= 3 ? (registers_i[0] - registers_i[1] - registers_i[2]) : (registers_i[0] - registers_i[1]);
         hartid_n = hartid_i;
         id_n = id_i;
         valid_n = 1'b1;
@@ -151,7 +153,7 @@ module copro_alu
         we_n = 1'b1;
       end
       cvxif_instr_pkg::NMADD_RS3_R4: begin
-        result_n = NrRgprPorts == 3 ? ~(registers_i[0] + registers_i[1] + registers_i[2]) : ~(registers_i[0] + registers_i[1]);
+        result_n = NrRgprPorts >= 3 ? ~(registers_i[0] + registers_i[1] + registers_i[2]) : ~(registers_i[0] + registers_i[1]);
         hartid_n = hartid_i;
         id_n = id_i;
         valid_n = 1'b1;
@@ -159,7 +161,7 @@ module copro_alu
         we_n = 1'b1;
       end
       cvxif_instr_pkg::NMSUB_RS3_R4: begin
-        result_n = NrRgprPorts == 3 ? ~(registers_i[0] - registers_i[1] - registers_i[2]) : ~(registers_i[0] - registers_i[1]);
+        result_n = NrRgprPorts >= 3 ? ~(registers_i[0] - registers_i[1] - registers_i[2]) : ~(registers_i[0] - registers_i[1]);
         hartid_n = hartid_i;
         id_n = id_i;
         valid_n = 1'b1;
@@ -178,7 +180,7 @@ module copro_alu
         we_n     = 1'b1;
       end
       cvxif_instr_pkg::ADD_RS3_R: begin
-        result_n = NrRgprPorts == 3 ? registers_i[2] + registers_i[1] + registers_i[0] : registers_i[1] + registers_i[0];
+        result_n = NrRgprPorts >= 3 ? registers_i[2] + registers_i[1] + registers_i[0] : registers_i[1] + registers_i[0];
         hartid_n = hartid_i;
         id_n = id_i;
         valid_n = 1'b1;
@@ -200,7 +202,7 @@ module copro_alu
     // (id/rd/hartid/we) is the one captured at issue, so the result is tagged
     // with the original transaction id.
     if (mac_s1_valid_q) begin
-      result_n = NrRgprPorts == 3 ? (mac_prod_q + mac_acc_q) : mac_prod_q;
+      result_n = NrRgprPorts >= 3 ? (mac_prod_q + mac_acc_q) : mac_prod_q;
       hartid_n = mac_hartid_q;
       id_n     = mac_id_q;
       valid_n  = 1'b1;
@@ -236,7 +238,7 @@ module copro_alu
       // issue cycle. Values are only consumed when mac_s1_valid_q is set.
       mac_s1_valid_q <= mac_s1_valid_d;
       mac_prod_q     <= mac_prod_d;
-      mac_acc_q      <= NrRgprPorts == 3 ? registers_i[2] : '0;
+      mac_acc_q      <= NrRgprPorts >= 3 ? registers_i[2] : '0;
       mac_hartid_q   <= hartid_i;
       mac_id_q       <= id_i;
       mac_rd_q       <= rd_i;

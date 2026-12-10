@@ -6,7 +6,9 @@
 # CDFG tests (cvxif_cdfg_class: positive cases, with class_events.csv /
 # class_latency.csv; cvxif_cdfg_class_illegal: rejected encodings), and since
 # step 9d the cus_varmul tests (cvxif_cdfg_varmul: directed, with
-# varmul_events.csv / varmul_latency.csv; autoisa_direct_ci_varmul: randomized).
+# varmul_events.csv / varmul_latency.csv; autoisa_direct_ci_varmul: randomized),
+# and since step R cvxif_cdfg_rs3_raw (instructions that read an rs3 still being
+# written; no CSV).
 #
 # Built with +define+CDFG_EVENT_TRACE so cdfg_engine.sv prints the per-job event
 # lines that cdfg_events_to_csv.py turns into <test>_events.csv /
@@ -25,7 +27,7 @@ export PATH="$REPO/tools/verilator-v5.008/bin:$PATH"
 source verif/sim/setup-env.sh >/dev/null 2>&1
 
 DV_OPTS="--issrun_opts=+debug_disable=1+UVM_VERBOSITY=$UVM_VERBOSITY"
-TESTS="cvxif_mac cvxif_delay cvxif_cdfg_demo autoisa_direct_ci_correctness autoisa_direct_ci_overlap cvxif_cdfg_class cvxif_cdfg_class_illegal cvxif_cdfg_varmul autoisa_direct_ci_varmul"
+TESTS="cvxif_mac cvxif_delay cvxif_cdfg_demo autoisa_direct_ci_correctness autoisa_direct_ci_overlap cvxif_cdfg_class cvxif_cdfg_class_illegal cvxif_cdfg_varmul autoisa_direct_ci_varmul cvxif_cdfg_rs3_raw"
 # A fixed output directory (git-ignored by verif/.gitignore "sim/out_*"). The
 # script used to take the most recently modified out_*/veri-testharness_sim,
 # which a manual "cva6.py -o out_<name>" run could make point elsewhere.

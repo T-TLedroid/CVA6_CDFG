@@ -83,15 +83,13 @@ testlist:
     iterations: 1
     asm_tests: <path_var>/custom/cv_xif/autoisa_direct_ci_varmul.c
 
-  # Reproducer of the rs3 gating fault (AUTOISA_DIRECT_CI_DESIGN.md §5): fails on
-  # cv32a65x until it is fixed, passes on cv32a60x. Disabled so that runs of the
-  # whole list stay green; set iterations to 1 to run it, e.g. with
-  # verif/regress/autoisa_direct_ci_phase1_diff.sh --targets "cv32a60x cv32a65x"
-  #   --tests cvxif_cdfg_rs3_raw (32-bit only: on 64-bit FPU targets its R4
-  #   instructions run on the FPU).
+  # Regression test of the rs3 gating fault (AUTOISA_DIRECT_CI_DESIGN.md §5),
+  # fixed in Phase 2 step R: an instruction that reads rs3 waits for it, and the
+  # ALU uses it, on cv32a65x (6 register ports) as on cv32a60x. 32-bit only: on
+  # 64-bit FPU targets its R4 instructions run on the FPU.
   - test: cvxif_cdfg_rs3_raw
     <<: *common_test_config_lgcc
-    iterations: 0
+    iterations: 1
     asm_tests: <path_var>/custom/cv_xif/cvxif_cdfg_rs3_raw.S
 
   - test: autoisa_direct_ci_correctness

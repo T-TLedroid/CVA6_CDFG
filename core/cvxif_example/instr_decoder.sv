@@ -65,7 +65,7 @@ module instr_decoder #(
         if (issue_resp_o.accept) begin
           rs1_ready = (~CoproInstr[i].resp.register_read[0] || register_i.rs_valid[0]);
           rs2_ready = (~CoproInstr[i].resp.register_read[1] || register_i.rs_valid[1]);
-          rs3_ready = NrRgprPorts == 3 ? (~CoproInstr[i].resp.register_read[2] || register_i.rs_valid[2]) : 1'b1;
+          rs3_ready = NrRgprPorts >= 3 ? (~CoproInstr[i].resp.register_read[2] || register_i.rs_valid[2]) : 1'b1;
           issue_ready_o = rs1_ready && rs2_ready && rs3_ready;
         end
         opcode_o = CoproInstr[i].opcode;
