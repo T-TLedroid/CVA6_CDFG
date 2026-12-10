@@ -22,6 +22,7 @@
 | Cleanup after step 8 | **Done** (2026-12-10) | Docs and test tooling, no behaviour change: the orphan `events.csv` / `latency.csv` removed, stage 2 writes to a fixed output directory, the step-8 rs3 note corrected, two engine comments. Evidence below |
 | Decode-path timing (after step 8) | **Done** (2026-12-10) | Report only: the coprocessor's issue path back to the core, `cdfg_decode()` -> `issue_ready`, 0.37 ns (0.22 of the core multiplier) with the 2-entry table; closes the timing README's step-7 item. Evidence below |
 | 9 Variable-latency provider | **Done** (2026-12-10) | §4.3; decisions 12-14 in §7. `varmul`, a shift-add multiply whose latency is the bit length of rs2, added as a table entry and a provider: no change to the engine, the dispatcher or the coprocessor; the RTL change is the provider and the two generated files (the file lists, scripts and tests needed hand edits, listed below the §4 table). Through the core (directed and randomized, latency checked against the table) and through the engine (unit testbench, 664 checks). Evidence below |
+| R rs3 fault | **Planned** (2026-12-10) | §4.4; decision 14. The coprocessor's `NrRgprPorts == 3` guards become `>= 3`; the differential's reference gets the same fix |
 | 10-15 | Not started | |
 
 **Evidence for step 3** (the refactor is required to change nothing observable):
@@ -1035,6 +1036,86 @@ at (the goal check below diffs against it).
   the coprocessor is empty.
 - Docs: §0 and §4 row 9, §9 (three providers by configuration, a variable-latency provider), the
   design and contract documents, the setup document's stage table, the timing README, CLAUDE.md.
+
+### 4.4 Step R in detail: the rs3 fault (planned 2026-12-10)
+
+Decision 14 gives the fix a step of its own. Checked before planning:
+- **Where rs3 is.** With CV-X-IF, `build_config_pkg.sv:99` gives every configuration 3 ports
+  (single issue) or 6 (superscalar, cv32a65x). Both have `X_NUM_RS = NrRgprPorts / NrIssuePorts =
+  3`. The core sends `rs = {imm, operand_b, operand_a}` and `rs_valid = {~stall_rs3, ~stall_rs2,
+  ~stall_rs1}` (`issue_read_operands.sv:262-264`), so rs3 and its valid bit are in slot 2 in
+  both cases. The decoder takes rs3 from `instr[31:27]` for the four R4 opcodes and from the rd
+  field otherwise (`decoder.sv:1729-1733`). `ariane.sv` passes `CVA6Cfg.NrRgprPorts`, 6 on
+  cv32a65x, to the coprocessor. `NrRgprPorts >= 3` is therefore true exactly when an
+  instruction carries three registers, in every CV-X-IF configuration. It is the test that
+  `cdfg_engine.sv:104` already uses.
+- **The fix.** `NrRgprPorts == 3` becomes `NrRgprPorts >= 3` at nine places, all in
+  `core/cvxif_example/`:
+  - `cvxif_example_coprocessor.sv:106`: a CDFG waits for rs3;
+  - `instr_decoder.sv:68`: an ALU instruction waits for rs3;
+  - `copro_alu.sv`, seven places: rs3 in the four R4 adds, `ADD_RS3_R` and `MAC`.
+
+  `instr_decoder.sv` stops being the upstream file, which it had been again since 7c. Not
+  taken: passing `X_NUM_RS` from `ariane.sv`. It is outside `core/cvxif_example/`, so the
+  differential's precondition would refuse to run.
+- **What the fix changes.** *(Corrected 2026-12-10: the step-R outline expected every existing
+  pair of the differential to stay identical, since no existing test issues with rs3 pending.
+  That only considered when instructions issue, not the values they compute.)* The commit
+  traces of the 9d differential were replayed, with the register file rebuilt from the trace
+  writes. On cv32a65x, four paired tests run ALU instructions with a nonzero rs3, and both RTL
+  versions drop it:
+  - `cvxif_cpi_diff`: 240 instructions;
+  - `cvxif_cycle_count`: 1,280;
+  - `cvxif_full`: 6;
+  - `cvxif_mac`: 1.
+
+  None of these tests checks those results, so all pass today. On cv32a60x every one of these
+  results includes rs3. After the fix, these four cv32a65x traces differ from Phase 1.
+- **The differential's reference gets the same fix.** After the swap, the script replaces
+  `NrRgprPorts == 3` with `NrRgprPorts >= 3` in the reference's `instr_decoder.sv` (1 place) and
+  `copro_alu.sv` (7 places), and stops if either count differs. The reference has 8 places and
+  the working tree 9 because Phase 1 decoded CDFGs in `instr_decoder.sv`, one guard for both
+  paths, and its engine already tested `>= 3`. The patch is on by default (`--ref-patch rs3`);
+  `--ref-patch none` compares against the plain reference. The summary names the reference
+  (`2d1b07e68 + rs3 guard fix`). The comparison keeps checking what step 8 introduced it for,
+  that Phase 2 changed no behaviour, on cv32a65x too. `cvxif_cdfg_rs3_raw` becomes a pair
+  (`PAIRS32`): Phase 1 with the fix must pass it as well.
+- **Footprint check**, which the patched comparison cannot give. Compare the Phase-2 traces of
+  the step-R run with those of the 9d run, saved before this step in
+  `tools/stepR_baseline/phase1_diff_9d` (git-ignored):
+  - cv32a60x and the 64-bit target, which have 3 ports so the fix changes nothing there, must be
+    byte-identical;
+  - on cv32a65x only the four tests above may differ, and in them every rs3-reading ALU result
+    must equal the value with rs3 (same replay);
+  - one of the three `ADD_RS3_R` in `cvxif_full` matches neither model on either target; it is
+    reported, not counted.
+
+**R.0** This section (commit).
+
+**R.1** The fix, the reference patch and the reproducer, in one commit:
+- the nine substitutions, and the comments that name the guard;
+- `cvxif_cdfg_rs3_raw` enabled in `testlist_cvxif.yaml`, added to `TESTS` of
+  `autoisa_direct_ci.sh` (ten tests), its header changed from "reproducer" to "regression test";
+- the differential: `--ref-patch`, the reproducer in `PAIRS32`, header and test-set comment.
+- Gate:
+  - the one command green, `results/` unchanged;
+  - the nine tests keep their cycle and `ACCEPT` counts; `cvxif_cdfg_rs3_raw` passes;
+  - the core warning list identical (`tools/step9_baseline/core_warnings.txt`);
+  - the 12 gated timing pairs unchanged. The issue-path report may move, since
+    `cvxif_copro_synth_top.sv` uses the cv32a65x configuration (6 ports): record it.
+- One-off breaks (decision 11), each a single run of `cvxif_cdfg_rs3_raw` on cv32a65x, the
+  file restored from git and its checksum checked:
+  - the coprocessor guard back to `== 3`: cases 5-8 must fail (a CDFG accepted before rs3);
+  - the seven `copro_alu.sv` guards back to `== 3`: case 3 must fail (`cus_mac` drops rs3);
+  - the `instr_decoder.sv` guard back to `== 3`: case 3 reads rs3 behind a divide, so the ALU
+    path should accept it too early. Record the outcome, whatever it is.
+
+**R.2** Evidence and documents:
+- the differential, alone, on the committed tree: PASS, every pair identical including
+  `cvxif_cdfg_rs3_raw` on both 32-bit targets;
+- the footprint check;
+- documents: Phase-1 results §2 and §5, design doc §5 and §6, this plan's §0 and §6 risk 3,
+  CLAUDE.md ("Known fault"), the timing README if the issue path moved.
 
 ## 5. Second ("structurally different") CDFG candidates
 
