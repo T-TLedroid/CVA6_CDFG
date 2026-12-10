@@ -39,7 +39,7 @@ bash verif/regress/autoisa_direct_ci_cfg.sh --mutations
 ```
 
 Phase-2 step 8 added a differential check against the Phase-1 RTL (plan §4.2). It is not part
-of the default run: each target is built twice, so it takes about 11 minutes. It runs every
+of the default run: each target is built twice, so it takes about 12-13 minutes. It runs every
 CV-X-IF test that builds on the Phase-1 RTL (`2d1b07e68`) and on the working tree, and compares
 the verdict, the cycle count, the commit trace and the `[cdfg]` events. The targets are
 cv32a60x, cv32a65x and `cv64a6_imafdc_sv39_copro`. That last one is the 64-bit default with the

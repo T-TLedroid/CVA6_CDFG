@@ -102,9 +102,13 @@
     .insn r NMADD, 0x2, \lat, \rd, \rs1, \rs2, \rs3
 .endm
 
-# CUS_ADD_RS3_RTYPE rs3, rs1, rs2 -> .insn r MADD, 0x1, 0x4, rs3, rs1, rs2
+# CUS_ADD_RS3_RTYPE rs1, rs2, rs3 -> .insn r CUSTOM_3, 0x1, 0x4, rs3, rs1, rs2
+# rs3 sits in the rd field, which also receives the result (ADD_RS3_R in
+# cvxif_instr_pkg.sv: CUSTOM-3, funct3 = 001, funct7 = 0000100). Until 2026-12 this
+# macro emitted the MADD opcode (upstream #2756), which the coprocessor decodes
+# as cus_mac with x1 as rs3.
 .macro  cus_add_rs3_rtype rs1, rs2, rs3
-    .insn r MADD, 0x1, 0x4, \rs3, \rs1, \rs2
+    .insn r CUSTOM_3, 0x1, 0x4, \rs3, \rs1, \rs2
 .endm
 
 # CUS_CNOP -> .insn cr 0x0, 0xe, x0, x0

@@ -70,6 +70,17 @@ testlist:
     iterations: 1
     asm_tests: <path_var>/custom/cv_xif/cvxif_cdfg_class_illegal.S
 
+  # Reproducer of the rs3 gating fault (AUTOISA_DIRECT_CI_DESIGN.md §5): fails on
+  # cv32a65x until it is fixed, passes on cv32a60x. Disabled so that runs of the
+  # whole list stay green; set iterations to 1 to run it, e.g. with
+  # verif/regress/autoisa_direct_ci_phase1_diff.sh --targets "cv32a60x cv32a65x"
+  #   --tests cvxif_cdfg_rs3_raw (32-bit only: on 64-bit FPU targets its R4
+  #   instructions run on the FPU).
+  - test: cvxif_cdfg_rs3_raw
+    <<: *common_test_config_lgcc
+    iterations: 0
+    asm_tests: <path_var>/custom/cv_xif/cvxif_cdfg_rs3_raw.S
+
   - test: autoisa_direct_ci_correctness
     <<: *common_test_config_lgcc
     iterations: 1
@@ -110,14 +121,17 @@ testlist:
     iterations: 0
     asm_tests: <path_var>/custom/cv_xif/cvxif_issexc.S
 
+  # cvxif_s_mode / cvxif_u_mode: disabled. They use CUS_S_ADD / CUS_U_ADD, whose
+  # instructions upstream CVXIF 1.0.0 (8fa590b5c) removed from the example
+  # coprocessor, so they no longer assemble and cannot be ported.
   - test: cvxif_s_mode
     <<: *common_test_config_lgcc
-    iterations: 1
+    iterations: 0
     asm_tests: <path_var>/custom/cv_xif/cvxif_s_mode.S
 
   - test: cvxif_u_mode
     <<: *common_test_config_lgcc
-    iterations: 1
+    iterations: 0
     asm_tests: <path_var>/custom/cv_xif/cvxif_u_mode.S
 
   - test: cvxif_cycle_count

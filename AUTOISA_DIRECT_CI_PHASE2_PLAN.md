@@ -18,7 +18,7 @@
 | 5 Provider `cdfg_demo` | **Done** (2026-12-04) | `cdfg_prov_demo.sv`; `cdfg_prov_legacy.sv` now only selects between the two providers. Evidence below |
 | 6 Dispatcher | **Done** (2026-12-09) | `cdfg_dispatch.sv` + generated `cdfg_prov_bank.sv`; the engine carries `{idx, param}` from `cdfg_decode()`. Evidence below |
 | 7 Decoder generalization | **Done** (2026-12-09) | Plan in §4.1: four gated sub-steps 7a-7d, one commit each. Decisions 7-11 in §7; decision 6 amended (the queue stores the CDFG id). `cdfg_decode()` alone decides which instructions are CDFGs, and class-encoded instructions run through the real core. Evidence below |
-| 8 Regression gate | **Done** (2026-12-10) | Plan in §4.2. `autoisa_direct_ci_phase1_diff.sh` runs the same CV-X-IF tests on the Phase-1 and the Phase-2 RTL, on cv32a60x, cv32a65x and `cv64a6_imafdc_sv39_copro` (the 64-bit default builds no coprocessor; §4.2 correction): 21/21 pairs identical, the class tests pass, the Phase-1 canary fails. Not part of the one command. Evidence below |
+| 8 Regression gate | **Done** (2026-12-10) | Plan in §4.2. `autoisa_direct_ci_phase1_diff.sh` runs the same CV-X-IF tests on the Phase-1 and the Phase-2 RTL, on cv32a60x, cv32a65x and `cv64a6_imafdc_sv39_copro` (the 64-bit default builds no coprocessor; §4.2 correction): 21/21 pairs identical, the class tests pass, the Phase-1 canary fails; 26/26 after the follow-ups (two upstream tests ported). Not part of the one command. Evidence below; the rs3 fault is confirmed (§6 risk 3) |
 | 9-15 | Not started | |
 
 **Evidence for step 3** (the refactor is required to change nothing observable):
@@ -237,6 +237,48 @@ six core builds, `=== Phase-1 vs Phase-2 differential: PASS ===`, exit 0.
   `SUCCESS`, contract, configuration with 343,420 checks, equivalence with the trace-line counts
   unchanged since step 6, 87,046 / 80,653 / 85,463, timing), and `git status --short results/` is empty.
 
+**Follow-ups to step 8** (2026-12-10; tests, test tooling and docs, no RTL change):
+- **`autoisa_direct_ci.sh`, committed on its own.** It now matches the `*** FAILED ***`
+  marker and reads only a log written by the current run (side changes below). Checked on
+  sample logs: fresh SUCCESS, fresh FAILED, stale SUCCESS, no marker, missing. The one
+  command was green with it.
+- **`cvxif_add_nop` and `cvxif_full` ported, the `cus_add_rs3_rtype` macro fixed,
+  `cvxif_s_mode` / `cvxif_u_mode` disabled** (§4.2). The gate's full run with the larger sets
+  took 745 s, ended in `PASS` with exit 0, and found **26/26 pairs identical**:
+
+  | Target | Pairs | New pairs, cycles (Phase 1 = Phase 2) | Compared |
+  |---|---|---|---|
+  | cv32a60x | 11/11 | `cvxif_add_nop` 1,104, `cvxif_full` 1,153 | 31,424 trace lines, 788 event lines |
+  | cv32a65x | 11/11 | `cvxif_add_nop` 1,003, `cvxif_full` 1,041 | 31,454 trace lines, 788 event lines |
+  | cv64a6_imafdc_sv39_copro | 4/4 | `cvxif_add_nop` 3,657 | 24,880 trace lines, 680 event lines |
+
+  The other pairs, the class tests and the canaries gave the same cycle counts as in step 8,
+  number for number.
+- **rs3 fault confirmed** with the new reproducer `cvxif_cdfg_rs3_raw.S` (§6 risk 3, design doc
+  §5). Run with `--targets "cv32a60x cv32a65x" --tests "cvxif_add_nop cvxif_full cvxif_cdfg_rs3_raw"`
+  while it was enabled. 226 s, exit 0.
+  - **cv32a60x:** `SUCCESS` after 1,876 cycles on both versions, with 17 `ACCEPT`s for 17
+    CDFG instructions.
+  - **cv32a65x:** `FAILED` identically on both versions (same commit trace and events),
+    ended by the testbench's cycle limit at 2,000,013 cycles. The gate reports it as "both
+    FAILED: pre-existing".
+    - Controls (no dependency, rs1 behind the divide): correct, one `ACCEPT` each.
+    - `cus_mac` with rs3 behind the divide: `0x00336633` (= rs1 x rs2, rs3 dropped) against
+      `0x2ade10dd`.
+    - `cus_cdfg_demo` lat 0 with rs3 behind the divide: nine `ACCEPT`s of the instruction
+      in each of the two runs. `rd` = `0x0033bb66`, exactly the value computed with rs3's
+      old value, against `0x0074ab66` with the divide's.
+    - The core stopped committing in the second run. Cases 6-8 never ran.
+- **The one command afterwards, two attempts.**
+  - **First run: failed.** All seven tests showed "(no log from this run)" and the CSV step
+    stopped on a missing file. The tests had run, but the two probe directories of the rs3
+    investigation (`verif/sim/out_rs3_probe`, `out_rs3_macprobe`) were the newest
+    `out_*/veri-testharness_sim`, so the script looked there (side changes, "known
+    weakness").
+  - **Rerun: green.** After moving those directories to `tools/step8/probes/`, all six
+    stages passed, with the same counts as after step 8, and `git status --short results/`
+    was empty.
+
 **State of the RTL.** Changed: `core/cvxif_example/cdfg_engine.sv` (lifecycle only since
 step 3; since step 6 the queue holds the table index and parameter field instead of the
 Phase-1 opcode and `lat_sel`, and it imports `cdfg_cfg_pkg` only; since step 7a it also holds
@@ -267,7 +309,25 @@ Side changes so far:
 - `verif/regress/run_autoisa_direct_ci_all.sh` now has six stages: engine unit testbench, full-core tests + CSV reports, provider contract self-test, CDFG configuration checks, engine equivalence, CDFG timing check.
 - Open-source timing flow, `pd/cdfg_timing/` (2026-12-09): Yosys + the Nangate45 library compare every provider in the table, and the engine with all of them, against the core's one-cycle multiplier. Results, method and limits are in `pd/cdfg_timing/README.md`; tools in `AUTOISA_DIRECT_CI_SETUP.md` §4.7. Stage `[6/6]` (`verif/regress/autoisa_direct_ci_timing.sh`) fails if any of them has a worst register path above 0.9 of the multiplier's, in any of the three synthesis variants. Today's worst is 0.78 (`cdfg_engine`, the demo's multiply). The verdict assumes the chip's synthesis does not retime; see the README's Limits.
 - `cva6_UROP/` (a Python venv committed in `34ccd8293`, with another machine's paths, unused) removed from git; `/.venv/` added to `.gitignore`.
-- `verif/regress/autoisa_direct_ci_phase1_diff.sh` (step 8, 2026-12-10): Phase-1 RTL against the working tree on three targets, every buildable CV-X-IF test; not part of the one command (six core builds, about 11 minutes). Rerun it before a change that is meant to keep behaviour, wherever the one command's seven tests on cv32a65x are not enough (another target, the bench tests). Its precondition refuses to run once anything outside `core/cvxif_example/` and the file lists differs from `2d1b07e68`; from then on it needs a `--ref` that differs from the tree only there, or it is retired.
+- `verif/regress/autoisa_direct_ci_phase1_diff.sh` (step 8, 2026-12-10): Phase-1 RTL against the working tree on three targets, every buildable CV-X-IF test; not part of the one command (six core builds, about 12-13 minutes). Rerun it before a change that is meant to keep behaviour, wherever the one command's seven tests on cv32a65x are not enough (another target, the bench tests). Its precondition refuses to run once anything outside `core/cvxif_example/` and the file lists differs from `2d1b07e68`; from then on it needs a `--ref` that differs from the tree only there, or it is retired.
+- Follow-ups to step 8 (2026-12-10):
+  - **`autoisa_direct_ci.sh` (stage 2 of the one command).** It now matches the testbench's
+    `*** FAILED ***` marker; the old pattern never did, so a failure showed "(no marker)". It
+    also reads only a log written by the current run: a test that failed to build left the
+    same day's earlier log in place, and its SUCCESS would have counted.
+    *Known weakness, not changed:* the script takes the most recently modified
+    `verif/sim/out_*/veri-testharness_sim` as its output directory. A directory's mtime
+    changes only when files are added or removed, so rewritten logs leave the dated
+    directory looking old. Any manual `cva6.py -o out_<name>` run made later the same day
+    becomes "newest", and the one command then reads the wrong place. Since this fix that
+    shows as "(no log from this run)" for every test; before it, as "(no marker)". It
+    happened once (2026-12-10) with two probe directories of the rs3 investigation, which
+    were then moved to `tools/step8/probes/`. The step-8 script's
+    `out_phase1_diff/<target>.<version>/` is one level deeper and does not match. A robust
+    fix would pass a fixed `-o` to `cva6.py`.
+  - **Tests and testlist.** `cvxif_add_nop` / `cvxif_full` are ported to the lower-case
+    macros and `cus_add_rs3_rtype` is fixed (§4.2). `cvxif_s_mode` / `cvxif_u_mode` are
+    disabled. The rs3 reproducer `cvxif_cdfg_rs3_raw.S` is added, disabled (§6 risk 3).
 - The regression command's banner no longer says Phase 1 (2026-12-09): it ends with `ALL AUTOISA DIRECT-CI VERIFICATION PASSED`, since it runs the Phase-2 stages too.
 - **CSV baseline changed once (decision 5).** `cvxif_delay.S` gained cases 7-9 (`lat_sel` 5/6/7), so `delay_events.csv` and `delay_latency.csv` were regenerated. The other five CSVs are unchanged. For the seven earlier jobs, the per-job intervals are unchanged (queue wait, `engine_lat`, end-to-end), and so are ids and `rd`. Their absolute cycle numbers did change, because the binary layout changed: everything after `main` moved by 52 bytes, and so did the branch targets inside `main`. The first job starts 17 cycles later; `_start` jumps to `_init`, which is linked after `main` and runs before it. Two gaps between cases grew, by 9 and 2 cycles, which is scalar fetch/issue timing, not engine timing. The per-job rows of `delay_latency.csv` changed as well: that section is keyed by transaction id, which the core reuses, so new jobs replace older rows (plan step 10). The committed CSVs are the baseline from here on; a second run reproduced all seven byte for byte.
 
@@ -538,9 +598,12 @@ rebuild, six in all), kept like `autoisa_direct_ci_cfg.sh --mutations`; the rs3 
 
 | Target | Pairs (Phase 1 vs Phase 2) | Phase 2 only |
 |---|---|---|
-| cv32a65x | 9: `cvxif_mac`, `cvxif_delay`, `cvxif_cdfg_demo`, `autoisa_direct_ci_correctness`, `autoisa_direct_ci_overlap`, the four bench tests | `cvxif_cdfg_class`, `cvxif_cdfg_class_illegal` |
-| cv32a60x | the same 9 | the same 2 |
-| cv64a6_imafdc_sv39_copro (derived, see below) | 3: `cvxif_delay`, `autoisa_direct_ci_correctness`, `autoisa_direct_ci_overlap` | none |
+| cv32a65x | 11: `cvxif_add_nop`, `cvxif_full`, `cvxif_mac`, `cvxif_delay`, `cvxif_cdfg_demo`, `autoisa_direct_ci_correctness`, `autoisa_direct_ci_overlap`, the four bench tests | `cvxif_cdfg_class`, `cvxif_cdfg_class_illegal` |
+| cv32a60x | the same 11 | the same 2 |
+| cv64a6_imafdc_sv39_copro (derived, see below) | 4: `cvxif_add_nop`, `cvxif_delay`, `autoisa_direct_ci_correctness`, `autoisa_direct_ci_overlap` | none |
+
+(Step 8 ran with 9, 9 and 3 pairs; `cvxif_add_nop` and `cvxif_full` were ported and added right
+after it, see below.)
 
 On the 64-bit target `crt.S` sets `mstatus.FS`, so R4 opcodes (MADD/MSUB/NMADD/NMSUB) run on the
 FPU rather than being offloaded: no `cus_mac`, `cus_cdfg_demo` or class tests there. The six
@@ -549,14 +612,47 @@ FPU rather than being offloaded: no `cus_mac`, `cus_cdfg_demo` or class tests th
 *Corrected while implementing (2026-12-09):* the first version of this table had 13 and 8
 pairs. Assembling every candidate for each target's ISA showed that eight of them do not build,
 for reasons that have nothing to do with the RTL, so they are left out:
-- `cvxif_add_nop`, `cvxif_full`, `cvxif_s_mode`, `cvxif_u_mode` (upstream) fail on every target.
-  They call `CUS_ADD(01010, ...)` / `LOAD_RS(...)`-style macros, but `cvxif_macros.h` has defined
-  only lower-case `.macro cus_add rd, rs1, rs2` forms since the upstream CVXIF 1.0.0 update
-  (2024), which did not update these tests.
+- `cvxif_add_nop`, `cvxif_full`, `cvxif_s_mode`, `cvxif_u_mode` (upstream) fail on every target,
+  for two upstream reasons. (The first version of this note blamed CVXIF 1.0.0 for all four,
+  which was wrong for two of them.)
+  - `cvxif_s_mode` and `cvxif_u_mode` use `CUS_S_ADD` / `CUS_U_ADD`. Upstream CVXIF 1.0.0
+    (`8fa590b5c`, July 2024) removed those instructions from the coprocessor and their macros
+    from `cvxif_macros.h`.
+  - `cvxif_add_nop` and `cvxif_full` use `CUS_ADD(01010, ...)` / `LOAD_RS(...)` macros. Those
+    survived 1.0.0; upstream PR #2756 (`2ef1c1b1f`, February 2025) replaced them with
+    lower-case `.macro cus_add rd, rs1, rs2` forms and did not update these tests.
 - The four bench tests do not link at 64-bit (`relocation truncated to fit: R_RISCV_HI20`; they
   address their result area absolutely, as 32-bit code).
 
 Repairing those tests is not part of step 8.
+
+*Resolved after step 8 (2026-12-10):*
+- **`cvxif_add_nop` and `cvxif_full` are ported to the lower-case macros.** The arguments
+  change order, from `(rs1, rs2, rd)` to `rd, rs1, rs2`, and binary register numbers become
+  ABI names. Proof: the ported sources, assembled with the current header, give `.text` and
+  `.data` byte-identical to the originals assembled with the pre-#2756 header (cv32a65x
+  flags).
+- **That comparison found a macro bug, now fixed.** `cus_add_rs3_rtype` emitted the MADD
+  opcode, but the coprocessor's `ADD_RS3_R` entry is CUSTOM-3 (funct3 001, funct7 0000100).
+  The bug came in with #2756. In this tree MADD with funct3 1 is `cus_mac`, so the macro
+  silently ran a MAC with x1 as rs3. No other test uses it.
+- **The ported tests are back in the gate.** Both pass, identically on Phase 1 and Phase 2,
+  on cv32a60x and cv32a65x. `cvxif_add_nop` also runs on the 64-bit target; `cvxif_full`
+  stays 32-bit only, because of its R4 instructions and its compressed custom instructions
+  (which decode as `c.sd` on RV64).
+- **`cvxif_s_mode` and `cvxif_u_mode` are disabled** (`iterations: 0`). They cannot be
+  ported: their instructions no longer exist.
+- **The bench tests stay 32-bit only (item kept as is).** Each loads its result table with
+  `lui t4, %hi(results)` / `addi t4, t4, %lo(results)`. On RV64 `lui` sign-extends, so
+  `0x8000xxxx` becomes `0xFFFFFFFF8000xxxx`, and the linker refuses the relocation.
+  - **The fix, if ever wanted:** `la t4, results` (`auipc` + `addi`). It links at 64-bit
+    and is checked to leave the 32-bit binaries unchanged: same `main`, same `results`
+    address, same `.text` size for `cvxif_add_curve` and `cvxif_cycle_count`.
+  - **A caveat even then:** on a 64-bit core with an FPU, the R4 rows of
+    `cvxif_cycle_count` and `cvxif_cpi_diff` (the four `cus_add_rs3_*` and `cus_mac`) run
+    as floating-point instructions on the FPU (§6 risk 2). Neither test checks results, so
+    those rows would report FPU timing under a `SUCCESS`.
+  - `cvxif_add_curve` and `cvxif_frontend_probe` use no custom instructions.
 
 *Corrected while implementing (2026-12-10):* the plan's 64-bit target, cv64a6_imafdc_sv39, builds
 no coprocessor at all. Its package sets `CoproType: config_pkg::COPRO_NONE`, so `ariane.sv` takes
@@ -601,6 +697,20 @@ The existing demo is a fixed 3-stage mul/add/xor graph. The new CDFG should diff
    Known hazards found while writing the contract (stale `killed` flag vs. `abort_i`, unreachable
    `E_HOLD`, `DONE` trace on a level signal) are listed in §0 and in the contract doc §5.
 2. **Opcode / bit budget.** Settled in step 2 (§7.1): NMADD opcode, 7 usable ids, 7 parameter bits for <=2-operand CDFGs and 2 for 3-operand ones. Remaining exposure: the class sits in the FP R4 opcode space, so it only works on targets without the F extension (true for `cv32a65x`, and already true of Phase-1 `cus_mac` / `cus_cdfg_demo`). Class-encoded instructions run through the real core since step 7d.
+   *Made precise after step 8 (2026-12-10); left as it is and documented.* This depends on the
+   FPU, not on XLEN. On any core with floating point, `core/decoder.sv` decodes the four R4
+   opcodes as floating-point instructions while `mstatus.FS` is not Off, and only illegal
+   instructions are offloaded. Every class-encoded CDFG is affected, two-operand ones too,
+   and so are `cus_cdfg_demo` and `cus_mac`; only `cus_delay` (CUSTOM-3) reaches the
+   coprocessor there. The instructions silently execute as `fmadd`-family operations. With
+   `FS` = Off they are illegal and do reach the coprocessor, but then the program cannot use
+   the FPU; the BSP's `crt.S` turns `FS` on. The way out is the one in §7.1: add one custom
+   opcode (e.g. CUSTOM-2, which the decoder does not decode today) to the R4 rs3 list in
+   `decoder.sv` and move the class there. That is a core change that reverses this step-2
+   decision. **Revisit before step 9** if CDFGs must run on a core with an FPU (e.g. a
+   Linux-capable cv64a6) or if 7 ids will not be enough. Step 9 is the cheapest point, since
+   every CDFG and test written in the current encoding adds to the move. Otherwise revisit it
+   after Phase 2.
 3. **rs3 forwarding bug** (known limitation in Phase-1 results §2): randomized full-core tests
    of any rs3-using CDFG remain flaky. Out of scope for Phase 2: the new provider uses <=2 operands and rs3-using CDFGs (`cdfg_demo`) stay verified engine-direct for randomized tests.
    *Found in step 7d, not fixed:* a likely cause sits in the coprocessor, not the core. On
@@ -608,6 +718,17 @@ The existing demo is a fixed 3-stage mul/add/xor graph. The new CDFG should diff
    false and it never waits for `rs_valid[2]`; the core stalls on the pending rs3 and presents
    the instruction again, and the coprocessor accepts it again (design doc §5, "rs3 gating").
    A fix would be a decision of its own: it changes when `cus_cdfg_demo` and `cus_mac` issue.
+   *Confirmed 2026-12-10* by the reproducer `cvxif_cdfg_rs3_raw.S` (disabled in the testlist;
+   design doc §5).
+   - On cv32a65x, on the Phase-1 and the Phase-2 RTL alike, `cus_cdfg_demo` with its rs3
+     behind a long divide is accepted nine times and computes with rs3's old value. In the
+     second run the core hangs.
+   - `cus_mac` drops rs3 altogether there.
+   - On cv32a60x every case passes.
+
+   The likely fix mirrors Phase 1's core fix (design doc §6): test `NrRgprPorts /
+   NrIssuePorts == 3` in the coprocessor, or pass that number from `ariane.sv`. Once fixed,
+   the reproducer is the regression test: enable it and add it to the one command.
 4. **Timing/area of the dispatch mux** is irrelevant for simulation but should be noted for
    later synthesis; keep provider outputs registered.
 5. **Scope creep.** Runtime interpretation of arbitrary graphs and multi-engine concurrency are
@@ -654,7 +775,7 @@ Checked, not assumed:
 
 Known limits and the way out:
 - 7 CDFGs. More ids: add a second R4 opcode (MSUB or NMSUB, also with only `funct3=000` in use) as a further class opcode.
-- Targets with the F extension decode these opcodes as FP instructions and never offload them. Lifting both this and the opcode restriction means one added opcode in the R4 list of `core/decoder.sv` (e.g. CUSTOM-2); deliberately not done, to keep Phase 2 out of the core.
+- Targets with the F extension decode these opcodes as FP instructions and never offload them (while `mstatus.FS` is not Off; details and when to revisit in §6 risk 2). Lifting both this and the opcode restriction means one added opcode in the R4 list of `core/decoder.sv` (e.g. CUSTOM-2); deliberately not done, to keep Phase 2 out of the core.
 - A 3-operand CDFG gets only 2 parameter bits.
 
 ### 7.2 Variable-latency provider (`cdfg_prov_varlat`)

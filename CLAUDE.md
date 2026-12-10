@@ -107,13 +107,18 @@ python3 util/gen_cdfg_cfg.py --list     # ids, providers, .insn line per CDFG
 python3 pd/cdfg_timing/cdfg_timing.py
 python3 pd/cdfg_timing/cdfg_timing.py --max-ratio 0.9   # the regression's check; exit 1 if over
 
-# Phase-1 vs Phase-2 differential (step 8; not in the default run, ~11 min, 6 core builds):
+# Phase-1 vs Phase-2 differential (step 8; not in the default run, ~12-13 min, 6 core builds):
 # every buildable CV-X-IF test on the Phase-1 RTL (2d1b07e68) and the working tree, on
 # cv32a60x, cv32a65x and cv64a6_imafdc_sv39_copro (64-bit default + example coprocessor);
 # verdict, cycles, commit trace and [cdfg] events must be identical. Swaps core/cvxif_example
 # temporarily and restores it on any exit. Never run it alongside the regression command.
 bash verif/regress/autoisa_direct_ci_phase1_diff.sh
 ```
+
+Known fault, confirmed and not fixed: on cv32a65x the coprocessor gets `NrRgprPorts = 6`, so
+its `NrRgprPorts == 3` guards are false. It accepts rs3-reading instructions before rs3 is
+valid, and its ALU drops rs3. The reproducer is `verif/tests/custom/cv_xif/cvxif_cdfg_rs3_raw.S`,
+disabled in `testlist_cvxif.yaml`; it fails on cv32a65x and passes on cv32a60x. See design doc §5.
 
 It must stay green after every change to `core/cvxif_example/`, and
 `results/autoisa_direct_ci/*.csv` must stay byte-identical (`git status --short results/`)

@@ -170,6 +170,21 @@ python3 cva6.py --testlist=../tests/testlist_cvxif.yaml --test cvxif_cycle_count
 The test is wired into `verif/tests/testlist_cvxif.yaml` (entry
 `cvxif_cycle_count`, using `common_test_config_lgcc` for the `-lgcc` link).
 
+**32-bit only (noted 2026-12-10, left as it is).** This test and its siblings
+`cvxif_cpi_diff`, `cvxif_add_curve` and `cvxif_frontend_probe` load the results table
+with `lui t4, %hi(results)` / `addi t4, t4, %lo(results)`.
+- **Why it fails at 64-bit:** on RV64 `lui` sign-extends, so an address at `0x8000xxxx`
+  cannot be formed. Linking for a 64-bit target fails with `relocation truncated to fit:
+  R_RISCV_HI20`.
+- **The fix, if ever wanted:** `la t4, results`, which is PC-relative (`auipc` + `addi`).
+  It links at 64-bit and is checked to leave the 32-bit binaries unchanged: same `main`,
+  same `results` address, same `.text` size.
+- **Even then, the R4 rows would mislead at 64-bit.** On a 64-bit core with an FPU (for
+  example `cv64a6_imafdc_sv39`), the R4-encoded instructions (`cus_add_rs3_madd/msub/nmadd/nmsub`
+  and `cus_mac`) run on the FPU as `fmadd`-family instructions, never on the coprocessor.
+  The tests check no results, so those rows would report FPU timing and still end in
+  `SUCCESS`. See `AUTOISA_DIRECT_CI_PHASE2_PLAN.md` §4.2 and §6 risk 2.
+
 ## 5. Interpretation
 
 ### Why `add` measures 1.75 cycles (not 1)

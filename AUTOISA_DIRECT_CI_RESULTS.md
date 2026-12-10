@@ -86,8 +86,11 @@ A real fix lives in the core's rs3 forwarding/scoreboard, out of Phase-1 scope.
 > Phase 2 step 7d found a likely cause in the coprocessor rather than the core: on `cv32a65x`
 > it receives `NrRgprPorts = 6`, so its `NrRgprPorts == 3` guards are false and it accepts
 > without waiting for `rs_valid[2]`, while the core still stalls on rs3 and offers the
-> instruction again (design doc §5, "rs3 gating"). Not yet fixed, nor confirmed on
-> `cus_cdfg_demo` by a run.
+> instruction again (design doc §5, "rs3 gating").
+> **Confirmed 2026-12-10, not fixed.** The reproducer `cvxif_cdfg_rs3_raw.S` puts a long divide
+> into the rs3 of `cus_cdfg_demo`. On the Phase-1 RTL and on the Phase-2 RTL alike, the
+> instruction is accepted nine times, computes with rs3's old value, and the core hangs in
+> the second run. On `cv32a60x` (3 ports) it passes.
 
 ### ⚠️ Structure
 The spec *suggests* three RTL files; all three blocks (queue / engine / result
@@ -133,9 +136,10 @@ Item 4 (real, configurable CDFG datapaths) is now Phase 2: see
 [`AUTOISA_DIRECT_CI_PHASE2_PLAN.md`](./AUTOISA_DIRECT_CI_PHASE2_PLAN.md) for the plan and its
 current status. Multi-engine concurrency and items 1-3 are not in Phase 2 scope.
 
-1. Fix the core's CV-X-IF rs3 forwarding under RAW so randomized `cus_cdfg_demo`
-   can run through the full core (currently engine-direct only). Likely cause found in Phase 2
-   step 7d: the coprocessor's `NrRgprPorts == 3` guards (§2 note, design doc §5).
+1. Fix CV-X-IF rs3 under RAW so randomized `cus_cdfg_demo` can run through the full core
+   (currently engine-direct only). The cause sits in the coprocessor, not the core's forwarding:
+   its `NrRgprPorts == 3` guards (found in Phase 2 step 7d, confirmed by `cvxif_cdfg_rs3_raw.S`
+   on 2026-12-10; §2 note, design doc §5).
 2. Full-core `commit_kill` generation + a controlled misprediction rollback test.
 3. Audit `copro_alu.sv` `NrRgprPorts==3` exact checks (cus_mac rs3).
 4. Multiple CDFG engines + per-engine dispatch; real AutoISA CDFG datapaths.

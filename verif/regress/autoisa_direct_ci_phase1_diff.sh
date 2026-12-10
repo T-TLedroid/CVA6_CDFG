@@ -84,19 +84,22 @@ u.derive_config(sys.argv[2], sys.argv[3], [("*CoproType", "config_pkg::COPRO_EXA
 }
 
 # Test sets (plan §4.2): every enabled test of testlist_cvxif.yaml that builds
-# for the target. Left out, because they do not build (pre-existing, unrelated to
-# the RTL): cvxif_add_nop, cvxif_full, cvxif_s_mode, cvxif_u_mode on every target
-# (they call CUS_ADD(...) / LOAD_RS(...) macros that cvxif_macros.h dropped in the
-# upstream CVXIF 1.0.0 update), and on 64-bit the four bench tests (absolute
-# 32-bit addressing: "relocation truncated to fit: R_RISCV_HI20"). On 64-bit
-# targets crt.S also enables the FPU, so R4 opcodes (MADD/MSUB/NMADD/NMSUB) run
-# there instead of being offloaded: only the CUSTOM-3 tests are compared.
-PAIRS32="cvxif_mac cvxif_delay cvxif_cdfg_demo autoisa_direct_ci_correctness
-         autoisa_direct_ci_overlap cvxif_cycle_count cvxif_cpi_diff
-         cvxif_add_curve cvxif_frontend_probe"
+# for the target. On 64-bit targets the four bench tests are left out: they
+# address their result table absolutely (lui %hi), which does not link there
+# ("relocation truncated to fit: R_RISCV_HI20"). crt.S also enables the FPU on
+# 64-bit targets, so R4 opcodes (MADD/MSUB/NMADD/NMSUB) run there instead of being
+# offloaded: only the CUSTOM-3 tests are compared, and cvxif_full (R4 and
+# compressed custom instructions) is 32-bit only. Disabled in the testlist
+# (iterations: 0) and so not run: cvxif_s_mode / cvxif_u_mode (their instructions
+# were removed in upstream CVXIF 1.0.0) and cvxif_cdfg_rs3_raw (reproducer of the
+# rs3 fault: fails on cv32a65x; after enabling it, run it with
+# --targets "cv32a60x cv32a65x" --tests cvxif_cdfg_rs3_raw).
+PAIRS32="cvxif_add_nop cvxif_full cvxif_mac cvxif_delay cvxif_cdfg_demo
+         autoisa_direct_ci_correctness autoisa_direct_ci_overlap cvxif_cycle_count
+         cvxif_cpi_diff cvxif_add_curve cvxif_frontend_probe"
 P2ONLY32="cvxif_cdfg_class cvxif_cdfg_class_illegal"
 CANARY32="cvxif_cdfg_class"                   # must fail on Phase 1: it cannot decode the class
-PAIRS64="cvxif_delay autoisa_direct_ci_correctness autoisa_direct_ci_overlap"
+PAIRS64="cvxif_add_nop cvxif_delay autoisa_direct_ci_correctness autoisa_direct_ci_overlap"
 
 pairs_for()  { if [ -n "$TESTS_OVERRIDE" ]; then echo $TESTS_OVERRIDE; elif [[ $1 == cv32* ]]; then echo $PAIRS32; else echo $PAIRS64; fi; }
 p2only_for() { if [ -z "$TESTS_OVERRIDE" ] && [[ $1 == cv32* ]]; then echo $P2ONLY32; fi; }

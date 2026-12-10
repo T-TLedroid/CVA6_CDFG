@@ -176,18 +176,34 @@ results as soon as compute completes.
   (opcode NMADD, CDFG id in funct3) runs through the real core as well as the Phase-1
   aliases (`cvxif_cdfg_class.S`); an id the table does not configure, or an undeclared
   parameter bit, raises an illegal-instruction exception (`cvxif_cdfg_class_illegal.S`).
-- **rs3 gating on `cv32a65x`** (found in step 7d, not fixed): `ariane.sv` passes the core's
-  `NrRgprPorts`, which is 6 on this superscalar target, so every `NrRgprPorts == 3` guard
-  in the coprocessor (`instr_decoder`, the CDFG issue path, `copro_alu`) is false, and the
-  coprocessor never waits for `rs_valid[2]`. The core, in contrast, keeps stalling on a
-  pending rs3 that `register_read[2]` asks for, and does not ack the issue, so it presents
-  the instruction again; the coprocessor then accepts it again. A step-7d break showed this
-  with a delay forced to read rs3 behind a divide: four `ACCEPT`s of one instruction (three
-  in consecutive cycles, one more when a queue entry freed). For `cus_cdfg_demo` this means
-  the job can start with an rs3 that was not yet forwarded, which would explain the Phase-1
-  "rs3 unreliable under RAW" limitation (results doc §2); not yet confirmed by a run.
-  The regression's tests are unaffected: in each of them the number of `ACCEPT`s equals the
-  number of CDFG instructions retired, which an early accept would break.
+- **rs3 gating on `cv32a65x`** (found in step 7d, **confirmed 2026-12-10**, not fixed):
+  `ariane.sv` passes the core's `NrRgprPorts`, which is 6 on this superscalar target
+  (3 registers per instruction x 2 issue ports), so every `NrRgprPorts == 3` guard in the
+  coprocessor (`instr_decoder`, the CDFG issue path, `copro_alu`) is false. The coprocessor
+  never waits for `rs_valid[2]`. The core, in contrast, keeps stalling on a pending rs3 that
+  `register_read[2]` asks for, and does not ack the issue, so it presents the instruction
+  again; the coprocessor then accepts it again. A step-7d break first showed this with a
+  delay forced to read rs3 behind a divide: four `ACCEPT`s of one instruction.
+  The reproducer `verif/tests/custom/cv_xif/cvxif_cdfg_rs3_raw.S` (disabled in the testlist)
+  puts a long divide into the rs3 of `cus_cdfg_demo` and of `cus_mac`. Its results on
+  cv32a65x, identical on the Phase-1 RTL (`2d1b07e68`) and the Phase-2 RTL:
+  - `cus_cdfg_demo` (CDFG path): one instruction is accepted nine times while the divide
+    runs. `rd` receives the value computed with rs3's **old** value: `0x0033bb66` against
+    `0x0074ab66` with the divide's. In the warm second run the core stops committing, and
+    the testbench ends the test at its cycle limit (2,000,013 cycles). The extra results
+    carry a reused transaction id; whether they cause the hang was not traced.
+  - `cus_mac` (ALU path): `rd = rs1 * rs2` with no rs3 at all, because `copro_alu` also
+    drops rs3 when `NrRgprPorts != 3` (note in §6).
+
+  On cv32a60x (`NrRgprPorts = 3`) every case passes, with one `ACCEPT` per CDFG instruction.
+  This accounts for the Phase-1 "rs3 unreliable under RAW" limitation (results doc §2): the
+  coprocessor computes with whatever rs3 holds before its producer finishes, a coprocessor
+  fault rather than one in the core's forwarding. (Phase 1's randomized test was not rerun.) The likely fix is the one Phase 1 made in the
+  core (§6): test registers per instruction, `NrRgprPorts / NrIssuePorts == 3`, or pass that
+  number to the coprocessor. It changes when `cus_cdfg_demo` and `cus_mac` issue on
+  cv32a65x, so it is a decision of its own (plan §6 risk 3). The regression's tests are
+  unaffected: in each of them the number of `ACCEPT`s equals the number of CDFG instructions
+  retired, which an early accept would break.
 - **Accept pulse**: `cdfg_push = is_cdfg_op && cdfg_rs_ready && queue_free`.
 - **Result arbitration**: the ALU result is a single-cycle pulse with no buffer,
   so it takes priority; the CDFG result (buffered) is granted on any ALU-idle
@@ -215,10 +231,11 @@ config, so other regressions are unaffected. See the project memory entry
 `cvxif-rs3-forwarding-superscalar-bug` for the full debugging trail.
 
 > Note: the pre-existing `copro_alu.sv` MAC unit has its own `NrRgprPorts == 3`
-> exact checks, so `cus_mac` with non-zero rs3 drops rs3 under the 6-port config.
+> exact checks, so `cus_mac` with non-zero rs3 drops rs3 under the 6-port config
+> (confirmed on cv32a65x by `cvxif_cdfg_rs3_raw.S`, case 3).
 > This is out of scope (its test only checks `rs3=0` cases and still passes) but
 > is flagged for a future cleanup. The same exact checks keep the coprocessor from waiting
-> for rs3 to be valid (§5, "rs3 gating", found in Phase 2 step 7d).
+> for rs3 to be valid (§5, "rs3 gating", found in Phase 2 step 7d, confirmed 2026-12-10).
 
 ## 7. Protocol mapping to the tutorial
 
