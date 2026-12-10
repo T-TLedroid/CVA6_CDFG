@@ -27,13 +27,26 @@ TESTS="cvxif_mac cvxif_delay cvxif_cdfg_demo autoisa_direct_ci_correctness autoi
 echo "=== AutoISA Direct-CI: directed + randomized + overlap (target cv32a65x) ==="
 cd verif/sim
 rc=0
+STAMP=$(mktemp)
+trap 'rm -f "$STAMP"' EXIT
 for T in $TESTS; do
+  touch "$STAMP"
   python3 cva6.py --testlist=../tests/testlist_cvxif.yaml --test "$T" \
       --iss_yaml cva6.yaml --target cv32a65x --iss=$DV_SIMULATORS \
       --isscomp_opts="+define+CDFG_EVENT_TRACE" $DV_OPTS >/dev/null 2>&1 || true
   D=$(ls -td out_*/veri-testharness_sim 2>/dev/null | head -1)
-  M=$(grep -hiE 'SUCCESS|FAILED \(tohost' "$D/$T.cv32a65x.log.iss" 2>/dev/null | tail -1 | grep -oiE 'SUCCESS|FAILED')
-  M=${M:-"(no marker)"}
+  L="$D/$T.cv32a65x.log.iss"
+  M=""
+  # Only a log written by this run counts: a test that fails to build never
+  # reaches the simulator, and the same day's earlier log would still be there.
+  # The testbench prints "*** SUCCESS *** (tohost = 0) after N cycles" or
+  # "*** FAILED *** (tohost = N) after N cycles".
+  if [ -n "$(find "$L" -newer "$STAMP" 2>/dev/null)" ]; then
+    M=$(grep -oE '\*\*\* (SUCCESS|FAILED) \*\*\*' "$L" | tail -1 | grep -oE 'SUCCESS|FAILED')
+    M=${M:-"(no marker)"}
+  else
+    M="(no log from this run)"
+  fi
   printf "  %-32s %s\n" "$T" "$M"
   [ "$M" = "SUCCESS" ] || rc=1
 done
