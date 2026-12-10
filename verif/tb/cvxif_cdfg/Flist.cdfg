@@ -4,6 +4,7 @@ core/cvxif_example/include/cvxif_instr_pkg.sv
 core/cvxif_example/include/cdfg_cfg_pkg.sv
 core/cvxif_example/cdfg_prov_delay.sv
 core/cvxif_example/cdfg_prov_demo.sv
+core/cvxif_example/cdfg_prov_varmul.sv
 core/cvxif_example/cdfg_prov_bank.sv
 core/cvxif_example/cdfg_dispatch.sv
 core/cvxif_example/cdfg_engine.sv

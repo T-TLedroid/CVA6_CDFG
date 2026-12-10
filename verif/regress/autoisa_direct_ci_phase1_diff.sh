@@ -121,7 +121,7 @@ if [ -n "$OUTSIDE" ]; then
 fi
 UNTRACKED=$(git ls-files --others -- core/cvxif_example)
 if [ -n "$UNTRACKED" ]; then
-  echo "$P Error: untracked files in core/cvxif_example (the Makefile globs *.sv there):"
+  echo "$P Error: untracked files in core/cvxif_example (the swap would leave them in the ref's tree):"
   echo "$UNTRACKED" | sed 's/^/    /'
   exit 1
 fi

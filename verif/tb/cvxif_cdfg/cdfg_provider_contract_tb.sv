@@ -12,6 +12,7 @@
 //                                                     table-driven dispatcher)
 //   delay   core/cvxif_example/cdfg_prov_delay.sv     (cus_delay)
 //   demo    core/cvxif_example/cdfg_prov_demo.sv      (cus_cdfg_demo)
+//   varmul  core/cvxif_example/cdfg_prov_varmul.sv    (cus_varmul; latency from b)
 // The late-ack and abort-while-done cases matter for the real providers: the
 // engine always acks in the first done cycle, so they are reachable only here.
 // A new provider needs an instance, an entry in the output mux and its
@@ -47,8 +48,8 @@ module cdfg_provider_contract_tb;
   always #5 clk = ~clk;
 
   int unsigned VIOL = 0;
-  string       DUT  = "ref";      // +DUT=ref | dispatch | delay | demo : provider under test
-  typedef enum int unsigned {D_REF, D_DISPATCH, D_DELAY, D_DEMO} dut_e;
+  string       DUT  = "ref";      // +DUT=ref | dispatch | delay | demo | varmul : provider under test
+  typedef enum int unsigned {D_REF, D_DISPATCH, D_DELAY, D_DEMO, D_VARMUL} dut_e;
   string       MOD;               // module name of the provider under test
   dut_e        sel = D_REF;
   initial begin
@@ -59,6 +60,7 @@ module cdfg_provider_contract_tb;
     else if (DUT == "dispatch") sel = D_DISPATCH;
     else if (DUT == "delay")    sel = D_DELAY;
     else if (DUT == "demo")     sel = D_DEMO;
+    else if (DUT == "varmul")   sel = D_VARMUL;
     else $fatal(1, "unknown +DUT=%s", DUT);
     MOD = (sel == D_DISPATCH) ? "cdfg_dispatch" : {"cdfg_prov_", DUT};
   end
@@ -72,6 +74,21 @@ module cdfg_provider_contract_tb;
   assign idx = (opcode == cvxif_instr_pkg::DELAY)
              ? cdfg_cfg_pkg::cdfg_idx_t'(cdfg_cfg_pkg::CDFG_IDX_DELAY)
              : cdfg_cfg_pkg::cdfg_idx_t'(cdfg_cfg_pkg::CDFG_IDX_CDFG_DEMO);
+  // varmul's latency is bitlen(rs2), and a uniform 32-bit rs2 almost always has
+  // 31 or 32 bits. varmul is shown rs2 cut to a bit length uniform over 0..XLEN,
+  // taken from rs3 (which varmul ignores), so its shortest (1) and long (>= 16)
+  // latencies are both reached. This is combinational on purpose: an extra
+  // $urandom in the negedge block below makes Verilator reorder that block's
+  // draws, which changes the random stream of every other +DUT run.
+  logic [2:0][XLEN-1:0] operands_vm;
+  int unsigned          vm_bits;
+  assign vm_bits = operands[2] % (XLEN + 1);
+  always_comb begin
+    operands_vm = operands;
+    if (vm_bits == 0) operands_vm[1] = '0;
+    else operands_vm[1] = (operands[1] & ({XLEN{1'b1}} >> (XLEN - vm_bits)))
+                        | (XLEN'(1) << (vm_bits - 1));
+  end
   // ---- provider outputs ----------------------------------------------------
   logic                 idle, done, status;
   logic [XLEN-1:0]      result;
@@ -79,12 +96,14 @@ module cdfg_provider_contract_tb;
   // All providers are built; +DUT selects which one is driven and observed.
   logic                 r_idle, r_done, r_status, x_idle, x_done, x_status;
   logic                 d_idle, d_done, d_status, m_idle, m_done, m_status;
-  logic [XLEN-1:0]      r_result, x_result, d_result, m_result;
-  logic                 is_ref, is_dispatch, is_delay, is_demo;
+  logic                 v_idle, v_done, v_status;
+  logic [XLEN-1:0]      r_result, x_result, d_result, m_result, v_result;
+  logic                 is_ref, is_dispatch, is_delay, is_demo, is_varmul;
   assign is_ref      = (sel == D_REF);
   assign is_dispatch = (sel == D_DISPATCH);
   assign is_delay    = (sel == D_DELAY);
   assign is_demo     = (sel == D_DEMO);
+  assign is_varmul   = (sel == D_VARMUL);
 
   cdfg_prov_ref #(.XLEN(XLEN)) dut_ref (
     .clk_i(clk), .rst_ni(rst_n),
@@ -114,10 +133,17 @@ module cdfg_provider_contract_tb;
     .idle_o(m_idle), .done_o(m_done), .result_o(m_result), .status_o(m_status)
   );
 
-  assign idle   = is_demo ? m_idle   : is_delay ? d_idle   : is_dispatch ? x_idle   : r_idle;
-  assign done   = is_demo ? m_done   : is_delay ? d_done   : is_dispatch ? x_done   : r_done;
-  assign result = is_demo ? m_result : is_delay ? d_result : is_dispatch ? x_result : r_result;
-  assign status = is_demo ? m_status : is_delay ? d_status : is_dispatch ? x_status : r_status;
+  cdfg_prov_varmul #(.XLEN(XLEN)) dut_varmul (
+    .clk_i(clk), .rst_ni(rst_n),
+    .start_i(start && is_varmul), .abort_i(abort && is_varmul), .ack_i(ack && is_varmul),
+    .operands_i(operands_vm), .params_i(params),
+    .idle_o(v_idle), .done_o(v_done), .result_o(v_result), .status_o(v_status)
+  );
+
+  assign idle   = is_varmul ? v_idle   : is_demo ? m_idle   : is_delay ? d_idle   : is_dispatch ? x_idle   : r_idle;
+  assign done   = is_varmul ? v_done   : is_demo ? m_done   : is_delay ? d_done   : is_dispatch ? x_done   : r_done;
+  assign result = is_varmul ? v_result : is_demo ? m_result : is_delay ? d_result : is_dispatch ? x_result : r_result;
+  assign status = is_varmul ? v_status : is_demo ? m_status : is_delay ? d_status : is_dispatch ? x_status : r_status;
 
   // ---- reference models: expected latency, result and status of a job ------
   // cdfg_prov_ref     : see the header of cdfg_prov_ref.sv.
@@ -127,12 +153,20 @@ module cdfg_provider_contract_tb;
   //   CDFG_DEMO is three stages and returns ((rs1*rs2)+rs3) ^ (rs1+rs3).
   // cdfg_prov_delay   : DELAY.
   // cdfg_prov_demo    : CDFG_DEMO.
+  // cdfg_prov_varmul  : VARMUL, rs1 * rs2 in max(1, bitlen(rs2)) cycles (the
+  //                     table's "bitlen(b) if b != 0 else 1").
   // cdfg_dispatch     : DELAY or CDFG_DEMO, whichever the table index of the job's
   //                     start cycle selects.
+  // Number of significant bits of v (0 for v = 0), as bitlen() in the table.
+  function automatic int unsigned bitlen(input logic [XLEN-1:0] v);
+    for (int i = XLEN - 1; i >= 0; i--) if (v[i]) return i + 1;
+    return 0;
+  endfunction
   function automatic int unsigned model_latency();
     logic [5:0]  per;
     int unsigned stage;
     if (is_ref) return int'(operands[0][3:0]) + 1;
+    if (is_varmul) return (operands_vm[1] == '0) ? 1 : bitlen(operands_vm[1]);
     per   = 6'd1 << params[2:0];
     stage = (per == 6'd0) ? 1 : int'(per);
     if (is_delay || (is_dispatch && opcode == cvxif_instr_pkg::DELAY)) return stage;
@@ -144,6 +178,7 @@ module cdfg_provider_contract_tb;
   endfunction
   function automatic logic [XLEN-1:0] model_result();
     if (is_ref) return params[0] ? (operands[0] + operands[1]) : (operands[0] ^ operands[1]);
+    if (is_varmul) return operands_vm[0] * operands_vm[1];
     if (is_delay || (is_dispatch && opcode == cvxif_instr_pkg::DELAY)) return operands[0];
     return ((operands[0] * operands[1]) + operands[2]) ^ (operands[0] + operands[2]);
   endfunction
@@ -210,6 +245,13 @@ module cdfg_provider_contract_tb;
   );
   bind cdfg_prov_demo cdfg_provider_checker #(
       .XLEN(XLEN), .STATUS_W(STATUS_W), .NAME("cdfg_prov_demo")
+  ) i_contract_chk (
+      .clk_i(clk_i), .rst_ni(rst_ni),
+      .start_i(start_i), .abort_i(abort_i), .ack_i(ack_i),
+      .idle_i(idle_o), .done_i(done_o), .result_i(result_o), .status_i(status_o)
+  );
+  bind cdfg_prov_varmul cdfg_provider_checker #(
+      .XLEN(XLEN), .STATUS_W(STATUS_W), .NAME("cdfg_prov_varmul")
   ) i_contract_chk (
       .clk_i(clk_i), .rst_ni(rst_ni),
       .start_i(start_i), .abort_i(abort_i), .ack_i(ack_i),

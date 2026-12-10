@@ -21,7 +21,7 @@
 | 8 Regression gate | **Done** (2026-12-10) | Plan in §4.2. `autoisa_direct_ci_phase1_diff.sh` runs the same CV-X-IF tests on the Phase-1 and the Phase-2 RTL, on cv32a60x, cv32a65x and `cv64a6_imafdc_sv39_copro` (the 64-bit default builds no coprocessor; §4.2 correction): 21/21 pairs identical, the class tests pass, the Phase-1 canary fails; 26/26 after the follow-ups (two upstream tests ported). Not part of the one command. Evidence below; the rs3 fault is confirmed (§6 risk 3) |
 | Cleanup after step 8 | **Done** (2026-12-10) | Docs and test tooling, no behaviour change: the orphan `events.csv` / `latency.csv` removed, stage 2 writes to a fixed output directory, the step-8 rs3 note corrected, two engine comments. Evidence below |
 | Decode-path timing (after step 8) | **Done** (2026-12-10) | Report only: the coprocessor's issue path back to the core, `cdfg_decode()` -> `issue_ready`, 0.37 ns (0.22 of the core multiplier) with the 2-entry table; closes the timing README's step-7 item. Evidence below |
-| 9 Variable-latency provider | **In progress** (2026-12-10): 9a done | §4.3; decisions 12-14 in §7. Evidence below |
+| 9 Variable-latency provider | **In progress** (2026-12-10): 9a, 9b done | §4.3; decisions 12-14 in §7. Evidence below |
 | 10-15 | Not started | |
 
 **Evidence for step 3** (the refactor is required to change nothing observable):
@@ -346,6 +346,31 @@ the per-test cycle and `ACCEPT` counts.
 - Gate: `--check` unchanged; the one command green; generator tests 11/11; every count identical
   to the baseline.
 
+**Evidence for step 9b** (the varmul provider and its contract test; not in the table, not in
+the core).
+- `core/cvxif_example/cdfg_prov_varmul.sv`: shift-add, one bit of `b` per cycle; `done_o =
+  busy && b_q[XLEN-1:1] == 0`, `result_o = acc_q + (b_q[0] ? a_q : 0)`, so the latency is
+  `max(1, bitlen(b))` and the registers stop once done is high. No counter: Verilator `-Wall`
+  lint is clean at XLEN 32 and 64 apart from the unused rs3 and parameter inputs (as for
+  `cdfg_prov_delay`). Added to `Flist.cdfg` and the contract script.
+- Contract self-test: 5 PASS lines, 8/8 mutations; `cdfg_prov_varmul: start=14573 ack=6733
+  abort(run/held/idle)=6082/1757/1206 late_ack=4190 latmin=867 lat16+=3074 hold_max=17`. The
+  ref / delay / demo / dispatch lines are identical to the baseline.
+- The testbench shows varmul an rs2 cut to a bit length uniform over 0..XLEN, taken from rs3's
+  random bits, in combinational logic. A first version drew the length with an extra
+  `$urandom_range` in the negedge driver block: Verilator then ordered that block's draws
+  differently (operands after `params` and `opcode`), every other run got a new random stream,
+  and mutation 1 was caught by C3 before C6. The driver block is unchanged from the baseline.
+- One-off breaks, each built from a copy in the scratch directory (the repository file was not
+  touched): `done_o` a cycle early (`SCOREBOARD FAIL ... latency 15, expected 16`), a cycle late
+  (`done not asserted at expected latency`), the last partial product dropped (`result/status
+  00000000/0, expected 1bb965ca/0`). Letting the registers keep shifting while done is held is
+  not a bug and passes: once `b_q` is 0 the sum no longer changes.
+- Gate: the one command green; its log identical to the baseline's apart from the two varmul
+  lines and 9a's 42 negative cases; `results/` unchanged; cycle and `ACCEPT` counts identical.
+  The core model was not rebuilt (its file list is unchanged), so the warning comparison moves
+  to 9c.
+
 **State of the RTL.** Changed: `core/cvxif_example/cdfg_engine.sv` (lifecycle only since
 step 3; since step 6 the queue holds the table index and parameter field instead of the
 Phase-1 opcode and `lat_sel`, and it imports `cdfg_cfg_pkg` only; since step 7a it also holds
@@ -640,7 +665,9 @@ rebuild, six in all), kept like `autoisa_direct_ci_cfg.sh --mutations`; the rs3 
 `--ref`, default `2d1b07e68`):
 - Refuses to run if, between the ref and HEAD, any hardware or simulation input outside the
   three paths differs (then the swap would not reproduce the ref), or if untracked files sit in
-  `core/cvxif_example/` (the Makefile globs `*.sv` there).
+  `core/cvxif_example/` (the swap would leave them in the ref's tree). *Corrected 2026-12-10:*
+  this said the Makefile globs `*.sv` there; its `copro_src` glob is unused, and the Verilator
+  build reads `core/Flist.cva6`.
 - Swap: `git restore --source=<ref> --worktree` on the three paths (no-overlay, so the Phase-2
   files are removed too). Restore on any exit, including Ctrl-C: from a tar taken before the
   swap (`tar -xm`), checked against a sha256 manifest. Tests run in the background under
@@ -793,10 +820,11 @@ at (the goal check below diffs against it).
   / `a*b` / 0, `min_latency()` 1); for varmul only, b's bit length is drawn uniformly over
   0..XLEN so that both coverage floors (`latmin`, `lat16`) are reached; a bound checker.
   `legal_run varmul 200000`.
-- The core Makefile globs `core/cvxif_example/*.sv`, so this rebuilds the core with an unused
-  module. Gate: one command green; the ref / delay / demo / dispatch statistics identical to the
-  baseline; the varmul line shows aborts running and held and late acks; the core warning list
-  identical, or new warnings only from the new file, reviewed.
+- Not a core change: the Verilator build reads `core/Flist.cva6`, which gets the provider only
+  in 9c (*corrected 2026-12-10:* this said the Makefile globs `core/cvxif_example/*.sv`; that
+  `copro_src` glob is defined and never used). The core-warning comparison moves to 9c.
+  Gate: one command green; the ref / delay / demo / dispatch statistics identical to the
+  baseline; the varmul line shows aborts running and held and late acks.
 
 **9c. Into the table and the core.**
 - Table entry; regenerated package and bank (`NbCdfg` 3, `CdfgIdxWidth` 2,
@@ -819,7 +847,8 @@ at (the goal check below diffs against it).
   CSVs byte-identical; the illegal test passes (new count recorded); equivalence identical with
   the same trace-line counts, 12/12 mutations; `autoisa_direct_ci_cfg.sh --mutations` 7/7 (new
   check count recorded); timing at most 0.9; the unit testbench's output identical apart from the
-  `$finish` line; then the step-8 differential, alone: all pairs identical, and the 64-bit
+  `$finish` line; the core build's warning list identical to the baseline, or new warnings only
+  from `cdfg_prov_varmul.sv`, reviewed; then the step-8 differential, alone: all pairs identical, and the 64-bit
   target compiles the provider at XLEN 64. (Its precondition covers `core`, `corev_apu`,
   `common`, `vendor`, the Makefile and `verif/sim`; step 9 touches none of them outside
   `core/cvxif_example/` and the file lists. The provider must be committed first.)
