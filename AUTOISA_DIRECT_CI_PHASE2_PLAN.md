@@ -18,7 +18,8 @@
 | 5 Provider `cdfg_demo` | **Done** (2026-12-04) | `cdfg_prov_demo.sv`; `cdfg_prov_legacy.sv` now only selects between the two providers. Evidence below |
 | 6 Dispatcher | **Done** (2026-12-09) | `cdfg_dispatch.sv` + generated `cdfg_prov_bank.sv`; the engine carries `{idx, param}` from `cdfg_decode()`. Evidence below |
 | 7 Decoder generalization | **Done** (2026-12-09) | Plan in §4.1: four gated sub-steps 7a-7d, one commit each. Decisions 7-11 in §7; decision 6 amended (the queue stores the CDFG id). `cdfg_decode()` alone decides which instructions are CDFGs, and class-encoded instructions run through the real core. Evidence below |
-| 8-15 | Not started | |
+| 8 Regression gate | **In progress** (planned 2026-12-09) | Plan in §4.2: the same CV-X-IF tests on the Phase-1 and the Phase-2 RTL, on cv32a65x, cv32a60x and cv64a6_imafdc_sv39 (`autoisa_direct_ci_phase1_diff.sh`) |
+| 9-15 | Not started | |
 
 **Evidence for step 3** (the refactor is required to change nothing observable):
 - Unit testbench, unmodified: 332 checks pass and its complete output, including all 1,169 event-trace lines, is byte-identical to the Phase-1 engine's.
@@ -334,7 +335,7 @@ means `git status --short results/` prints nothing (CSVs byte-identical to the b
 | 5 | **Provider: `cdfg_demo`** (3-stage graph, internal mul/add regs move here). **DONE** (2026-12-04) | `cdfg_prov_demo.sv` | Must reproduce 3/6/12/24, and per stage 16/32/1/1 for `lat_sel` 4-7 (only the equivalence check drives those; decision 5). Same gates as step 4 |
 | 6 | **Dispatcher/registry** driven by config table; kill → `abort` routing. **DONE** (2026-12-09) | `cdfg_dispatch.sv`, generated `cdfg_prov_bank.sv` | Three gated sub-steps (6a package in the builds, 6b decision 6 with the old wrapper, 6c dispatcher); evidence in §0. `cdfg_prov_legacy.sv` deleted |
 | 7 | **Decoder/coprocessor generalization** (**DONE** 2026-12-09, sub-steps 7a-7d): `cdfg_decode()` decides which instructions are CDFGs and the coprocessor answers them (accept, writeback, `register_read`, operands, job identity) from the table; a class instruction whose id is not configured is rejected; the engine's queue entry stores the CDFG id (decision 6); class-encoded instructions run through the real core | edits to `cdfg_engine.sv`, `cvxif_example_coprocessor.sv`, `cvxif_instr_pkg.sv`, `instr_decoder.sv`, `cdfg_cfg_check_tb.sv`, `cvxif_macros.h`; new `cdfg_phase1_decode_ref_pkg.sv` (frozen), `cvxif_cdfg_class.S`, `cvxif_cdfg_class_illegal.S`, two CSVs | Planned in §4.1 (decisions 7-11). The first draft of this row generated `CoproInstr` decode entries and widened `opcode_t` if it ran out; decision 7 replaced that: no CDFG uses an `opcode_t` value, and `instr_decoder` returns to its upstream form. The first run of a class-encoded instruction through the real core happened in 7d (until then only the Phase-1 aliases had run through it) |
-| 8 | **Regression gate** after 3–7: full Phase-1 suite, results bit-identical latencies | Green run | No behavior change allowed yet. Already enforced continuously since step 3 by the equivalence stage |
+| 8 | **Regression gate** after 3–7: full Phase-1 suite, results bit-identical latencies | Green run; `verif/regress/autoisa_direct_ci_phase1_diff.sh` | No behavior change allowed yet. Already enforced continuously since step 3 by the equivalence stage, but only for the seven tests of the one command on cv32a65x. Planned in §4.2: every runnable CV-X-IF test, Phase-1 against Phase-2 RTL, on three targets |
 | 9 | **Variable-latency provider** (§7.2) end-to-end: config entry, provider, macro, reference model, directed test, randomized test | `cdfg_prov_<new>.sv`, tests | Proves the goal |
 | 10 | **Trace/CSV extension**: `cdfg_id` and `job_seq` in `[cdfg]` events and `events/latency/overlap.csv`; update `cdfg_events_to_csv.py` | Updated tooling | Needed to tell CDFGs and reused ids apart |
 | 11 | **Unit TB generalization**: parameterize `cdfg_tb.sv` by config table; run the commit/kill/backpressure/queue-full matrix for **every** provider; add mixed-CDFG back-to-back queue tests (e.g. delay then demo then new) | Extended TB | Protocol checks must be provider-independent |
@@ -432,6 +433,72 @@ byte-identical throughout.
   step 7"), `AUTOISA_DIRECT_CI_DESIGN.md` (§5 coprocessor integration, file list),
   `AUTOISA_DIRECT_CI_SETUP.md` (stage-2 row, run time), `CLAUDE.md` (test count), and the
   YAML header if it mentions the decoder.
+
+### 4.2 Step 8 in detail (planned 2026-12-09)
+
+**Why more than the one command.** Since step 3 the one command has been green with identical
+CSVs after every step, but it runs seven tests on one target. Not run since Phase 2 began: eight
+enabled tests of `testlist_cvxif.yaml` (upstream `cvxif_add_nop`, `cvxif_full`, `cvxif_s_mode`,
+`cvxif_u_mode`; the bench tests `cvxif_cycle_count`, `cvxif_cpi_diff`, `cvxif_add_curve`,
+`cvxif_frontend_probe`, which store `mcycle` values), and every other target that builds the
+coprocessor. Two of those matter most: cv32a60x is single-issue, so the coprocessor gets
+`NrRgprPorts = 3` and its rs3 checks (7b's CDFG path, `instr_decoder`, `copro_alu`) are live for
+the first time; cv64a6_imafdc_sv39 is CVA6's default target and builds the engine at XLEN 64,
+which no testbench or timing run has compiled.
+
+**Method: a differential run against the Phase-1 RTL.** Against `2d1b07e68`, Phase 2 changed
+only `core/cvxif_example/` and `core/Flist.cva6{,_gate}`; the core, `corev_apu`, the Makefiles,
+`verif/sim` and the submodules are unchanged. Swapping those three paths back reproduces the
+Phase-1 hardware exactly, and the same current test sources run on both. Decided 2026-12-09:
+three targets; a script outside the one command (each RTL or target swap is a full Verilator
+rebuild, six in all), kept like `autoisa_direct_ci_cfg.sh --mutations`; the rs3 gating found in
+7d is left for later (step 8 records what cv32a60x shows, and changes no hardware).
+
+**The script, `verif/regress/autoisa_direct_ci_phase1_diff.sh`** (`--targets`, `--tests`,
+`--ref`, default `2d1b07e68`):
+- Refuses to run if, between the ref and HEAD, any hardware or simulation input outside the
+  three paths differs (then the swap would not reproduce the ref), or if untracked files sit in
+  `core/cvxif_example/` (the Makefile globs `*.sv` there).
+- Swap: `git restore --source=<ref> --worktree` on the three paths (no-overlay, so the Phase-2
+  files are removed too). Restore on any exit, including Ctrl-C: from a tar taken before the
+  swap (`tar -xm`), checked against a sha256 manifest. Tests run in the background under
+  `timeout` and are `wait`ed for, so a signal reaches the trap at once; the trap kills the
+  test's process group first.
+- Order: cv64a6_imafdc_sv39, cv32a60x, cv32a65x; per target Phase 1, then Phase 2, so the last
+  model is the one command's.
+- Per test: old logs and `trace_rvfi_hart_00.dasm` deleted first (a failed run leaves a stale
+  `.log`, as in 7d's break 3); recorded: verdict, cycle count, the raw commit trace and the
+  `[cdfg]` event lines. A missing trace is NO-RUN, never equal; a failed build is BUILD-FAIL.
+- Each model is fingerprinted after its build: the string `CDFG DECODE CLAIMED TWICE` (7c's
+  check) must be in the Phase-2 binary and absent from the Phase-1 one. On the 32-bit targets
+  `cvxif_cdfg_class` also runs on Phase 1 and must fail (Phase 1 cannot decode it).
+- A pair is identical only if both models built and were fingerprinted, both runs wrote a
+  trace, and verdict, cycles, trace and events are equal. A pair that fails identically on both
+  is reported as pre-existing ("both FAILED"). A DIFFERENT pair has its Phase-2 side rerun once;
+  if that rerun differs from itself the row is NONDETERMINISTIC. A Phase-2 build failure fails
+  the gate; a target with no pair passing on both versions is inconclusive.
+- Exit 0 only if all is identical and gated; 3 if a target is only inconclusive or not gated;
+  1 otherwise; 2 if the restore failed.
+
+| Target | Pairs (Phase 1 vs Phase 2) | Phase 2 only |
+|---|---|---|
+| cv32a65x | 13: `cvxif_add_nop`, `cvxif_full`, `cvxif_mac`, `cvxif_delay`, `cvxif_cdfg_demo`, `autoisa_direct_ci_correctness`, `autoisa_direct_ci_overlap`, `cvxif_s_mode`, `cvxif_u_mode`, the four bench tests | `cvxif_cdfg_class`, `cvxif_cdfg_class_illegal` |
+| cv32a60x | the same 13 | the same 2 |
+| cv64a6_imafdc_sv39 | 8: `cvxif_add_nop`, `cvxif_s_mode`, `cvxif_u_mode`, `cvxif_delay`, `autoisa_direct_ci_correctness`, `autoisa_direct_ci_overlap`, `cvxif_add_curve`, `cvxif_frontend_probe` | none |
+
+On the 64-bit target `crt.S` sets `mstatus.FS`, so R4 opcodes (MADD/MSUB/NMADD/NMSUB) run on the
+FPU rather than being offloaded: no `cus_mac`, `cus_cdfg_demo`, class tests, `cvxif_full`,
+`cvxif_cycle_count` or `cvxif_cpi_diff` there. The six `iterations: 0` tests of the testlist
+are skipped by `cva6.py` and stay out of scope.
+
+**Self-tests (one-off, decision 11):** the equivalence mutation `late_done_delay` applied to
+`cdfg_prov_delay.sv` must make `--targets cv32a65x --tests cvxif_delay` report DIFFERENT and
+exit 1; an interrupt while the Phase-1 RTL is in place must restore it within seconds and leave
+no simulator running.
+
+**Gate:** the script exits 0 on all three targets; the one command is green afterwards with
+`git status --short results/` empty. A difference is reported, not fixed in step 8. Docs: §0
+evidence, the setup doc (next to `--mutations`), `CLAUDE.md` (the command).
 
 ## 5. Second ("structurally different") CDFG candidates
 
