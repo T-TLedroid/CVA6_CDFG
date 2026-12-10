@@ -34,7 +34,10 @@
 # Per-CDFG fields
 #   id            unique, inside the id field, not reserved. Never reuse or renumber.
 #   name          lower_snake_case; NAME (upper case) is what the event trace prints.
-#   mnemonic      assembler macro name.
+#   mnemonic      assembler macro name. The class-encoded macro is <mnemonic>_cls
+#                 (verif/tests/custom/cv_xif/cvxif_macros.h, written by hand
+#                 until generator v1; a generator test checks it against the
+#                 .insn template that --list prints).
 #   provider      SystemVerilog module implementing the provider contract
 #                 (AUTOISA_DIRECT_CI_PROVIDER_CONTRACT.md), declared in
 #                 core/cvxif_example/<provider>.sv (the generator checks this).

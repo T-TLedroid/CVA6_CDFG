@@ -11,8 +11,8 @@ The tests cover: the committed table and its derived encodings; the generated
 package and provider bank (current, one instance per CDFG on its own index, every
 provider file present); the validator (one negative case per rule); the
 assembler round trip of every .insn template
-and of the Phase-1 macros in cvxif_macros.h; and the latency expressions against
-the measured Phase-1 latency CSVs.
+and of the legacy and class-encoded (<mnemonic>_cls) macros in cvxif_macros.h; and
+the latency expressions against the measured latency CSVs.
 
 The mutations are deliberately wrong-but-plausible packages. They are consumed
 by verif/regress/autoisa_direct_ci_cfg.sh --mutations, which requires the
@@ -431,6 +431,22 @@ def test_legacy_macros_assemble():
     return f"{len(lines)} legacy-encoded instructions"
 
 
+def test_class_macros_assemble():
+    """Every CDFG has a class-encoded macro in cvxif_macros.h (<mnemonic>_cls, same
+    arguments as the legacy macro) that assembles to its class encoding, with the
+    registers and parameters in the documented fields."""
+    table = g.validate(raw_table())
+    lines, expect = [], []
+    for c in table["cdfgs"]:
+        for pvals in _param_cases(c):
+            args = [f"x{TEST_REGS['rd']}"] + [f"x{TEST_REGS[op['reg']]}" for op in c["operands"]]
+            lines.append(f"{c['mnemonic']}_cls " + ", ".join(args + [str(v) for v in pvals.values()]))
+            expect.append((c, pvals))
+    for word, (c, pvals) in zip(assemble(lines), expect):
+        _check_word(c, word, pvals, "class", table)
+    return f"{len(lines)} class-encoded instructions"
+
+
 def test_latency_matches_measured_csv():
     """The latency expressions reproduce every engine_lat measured in Phase 1."""
     table = g.validate(raw_table())
@@ -464,7 +480,7 @@ def test_latency_matches_measured_csv():
 TESTS = [test_table_values, test_generated_file_is_current, test_provider_bank,
          test_provider_files, test_negative_cases, test_mutations_are_valid_and_distinct,
          test_expressions, test_insn_templates_assemble, test_legacy_macros_assemble,
-         test_latency_matches_measured_csv]
+         test_class_macros_assemble, test_latency_matches_measured_csv]
 
 
 def main(argv):

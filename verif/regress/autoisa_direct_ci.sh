@@ -2,7 +2,9 @@
 #
 # autoisa_direct_ci.sh -- run the Direct-CI directed + randomized + overlap tests
 # through the full CVA6 core (Verilator, cv32a65x) and produce the event/latency
-# and overlap CSV reports.
+# and overlap CSV reports. Since Phase-2 step 7d it also runs the class-encoded
+# CDFG tests (cvxif_cdfg_class: positive cases, with class_events.csv /
+# class_latency.csv; cvxif_cdfg_class_illegal: rejected encodings).
 #
 # Built with +define+CDFG_EVENT_TRACE so cdfg_engine.sv prints the per-job event
 # lines that cdfg_events_to_csv.py turns into events.csv / latency.csv.
@@ -20,7 +22,7 @@ export PATH="$REPO/tools/verilator-v5.008/bin:$PATH"
 source verif/sim/setup-env.sh >/dev/null 2>&1
 
 DV_OPTS="--issrun_opts=+debug_disable=1+UVM_VERBOSITY=$UVM_VERBOSITY"
-TESTS="cvxif_mac cvxif_delay cvxif_cdfg_demo autoisa_direct_ci_correctness autoisa_direct_ci_overlap"
+TESTS="cvxif_mac cvxif_delay cvxif_cdfg_demo autoisa_direct_ci_correctness autoisa_direct_ci_overlap cvxif_cdfg_class cvxif_cdfg_class_illegal"
 
 echo "=== AutoISA Direct-CI: directed + randomized + overlap (target cv32a65x) ==="
 cd verif/sim
@@ -45,6 +47,9 @@ python3 verif/tests/custom/cv_xif/cdfg_events_to_csv.py events \
 python3 verif/tests/custom/cv_xif/cdfg_events_to_csv.py events \
     "$REPO/verif/sim/$DD/cvxif_cdfg_demo.cv32a65x.log.iss" \
     cdfg_events.csv cdfg_latency.csv
+python3 verif/tests/custom/cv_xif/cdfg_events_to_csv.py events \
+    "$REPO/verif/sim/$DD/cvxif_cdfg_class.cv32a65x.log.iss" \
+    class_events.csv class_latency.csv
 O=$(ls -t verif/sim/out_*/directed_tests/autoisa_direct_ci_overlap.o 2>/dev/null | head -1)
 if [ -n "$O" ]; then
   python3 verif/tests/custom/cv_xif/cdfg_events_to_csv.py overlap "$O" \

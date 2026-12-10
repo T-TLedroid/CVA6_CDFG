@@ -9,7 +9,7 @@
 
 ```bash
 source /home/user/cva6_UROP/.venv/bin/activate
-bash verif/regress/run_autoisa_direct_ci_all.sh     # ~2.5 min (rebuilds the core model when RTL changed)
+bash verif/regress/run_autoisa_direct_ci_all.sh     # ~2.5 min; ~3.5 min when it rebuilds the core model (RTL changed)
 deactivate                                          # restores the previous environment
 ```
 
@@ -21,9 +21,9 @@ Expected output of the one command:
 | Stage | Pass marker |
 |---|---|
 | `[1/6]` engine unit testbench | `[cdfg_tb] SUMMARY: 332 checks passed, 0 FAILED` |
-| `[2/6]` full core (cv32a65x) + CSV reports | five `SUCCESS` lines: `cvxif_mac`, `cvxif_delay`, `cvxif_cdfg_demo`, `autoisa_direct_ci_correctness`, `autoisa_direct_ci_overlap` |
+| `[2/6]` full core (cv32a65x) + CSV reports | seven `SUCCESS` lines: `cvxif_mac`, `cvxif_delay`, `cvxif_cdfg_demo`, `autoisa_direct_ci_correctness`, `autoisa_direct_ci_overlap`, `cvxif_cdfg_class`, `cvxif_cdfg_class_illegal` |
 | `[3/6]` provider contract self-test (Phase 2) | `PASS (cdfg_prov_ref, 20000 cycles, rules C1-C6 clean)`, eight `mutation N  caught by Cx  ok`, `PASS (cdfg_prov_delay, 200000 cycles, rules C1-C6 clean)`, `PASS (cdfg_prov_demo, 200000 cycles, rules C1-C6 clean)`, `PASS (cdfg_dispatch, 200000 cycles, rules C1-C6 clean)`, `=== provider contract self-test: PASS ===` |
-| `[4/6]` CDFG configuration checks (Phase 2) | `cdfg_cfg_pkg.sv is up to date`, `cdfg_prov_bank.sv is up to date`, `[gen_cdfg_cfg test] 10 passed, 0 failed, 0 skipped`, `[cdfg_cfg_check] PASS: ... 0 failed`, `=== CDFG configuration checks: PASS ===` |
+| `[4/6]` CDFG configuration checks (Phase 2) | `cdfg_cfg_pkg.sv is up to date`, `cdfg_prov_bank.sv is up to date`, `[gen_cdfg_cfg test] 11 passed, 0 failed, 0 skipped`, `[cdfg_cfg_check] PASS: ... 0 failed`, `=== CDFG configuration checks: PASS ===` |
 | `[5/6]` engine equivalence (Phase 2) | three `seed N PASS: 300000 cycles, outputs identical, event traces identical`, eleven `mutation ... rejected: ...  ok`, `=== engine equivalence: PASS ===` |
 | `[6/6]` CDFG timing check (Phase 2) | one `[cdfg_timing] ok ...` line per provider and engine per variant (9 today: 3 designs x 3 variants), `[cdfg_timing] PASS: all N (design, variant) pairs at or below 0.90 of the core multiplier`, `=== CDFG timing check: PASS ===` |
 | end | `ALL AUTOISA DIRECT-CI VERIFICATION PASSED`, exit status 0 |

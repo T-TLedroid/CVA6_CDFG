@@ -170,7 +170,22 @@ results as soon as compute completes.
   `NrRgprPorts == 3`); the engine gets those registers (others zero), and the job identity
   straight from the request (hartid, transaction id, `rd = instr[11:7]`). Since step 7c
   `instr_decoder` decodes only the ALU instructions; a simulation-only check stops the run
-  if it and `cdfg_decode()` ever both claim an instruction.
+  if it and `cdfg_decode()` ever both claim an instruction. Since step 7d the class encoding
+  (opcode NMADD, CDFG id in funct3) runs through the real core as well as the Phase-1
+  aliases (`cvxif_cdfg_class.S`); an id the table does not configure, or an undeclared
+  parameter bit, raises an illegal-instruction exception (`cvxif_cdfg_class_illegal.S`).
+- **rs3 gating on `cv32a65x`** (found in step 7d, not fixed): `ariane.sv` passes the core's
+  `NrRgprPorts`, which is 6 on this superscalar target, so every `NrRgprPorts == 3` guard
+  in the coprocessor (`instr_decoder`, the CDFG issue path, `copro_alu`) is false, and the
+  coprocessor never waits for `rs_valid[2]`. The core, in contrast, keeps stalling on a
+  pending rs3 that `register_read[2]` asks for, and does not ack the issue, so it presents
+  the instruction again; the coprocessor then accepts it again. A step-7d break showed this
+  with a delay forced to read rs3 behind a divide: four `ACCEPT`s of one instruction (three
+  in consecutive cycles, one more when a queue entry freed). For `cus_cdfg_demo` this means
+  the job can start with an rs3 that was not yet forwarded, which would explain the Phase-1
+  "rs3 unreliable under RAW" limitation (results doc §2); not yet confirmed by a run.
+  The regression's tests are unaffected: in each of them the number of `ACCEPT`s equals the
+  number of CDFG instructions retired, which an early accept would break.
 - **Accept pulse**: `cdfg_push = is_cdfg_op && cdfg_rs_ready && queue_free`.
 - **Result arbitration**: the ALU result is a single-cycle pulse with no buffer,
   so it takes priority; the CDFG result (buffered) is granted on any ALU-idle
@@ -229,6 +244,10 @@ only exercisable at module level — the remaining testbench work.
 - `core/cvxif_example/cdfg_prov_delay.sv` — the `cus_delay` provider (Phase 2 step 4).
 - `core/cvxif_example/cdfg_prov_demo.sv` — the `cus_cdfg_demo` provider (Phase 2 step 5).
 - `verif/tests/custom/cv_xif/cvxif_delay.S`, `cvxif_cdfg_demo.S` — directed self-check tests.
+- `verif/tests/custom/cv_xif/cvxif_cdfg_class.S`, `cvxif_cdfg_class_illegal.S` — the class
+  encoding through the real core: every configured id and parameter value, read-after-write
+  on rs1, the unused rs3 checked by timing; and the encodings the table must reject (Phase 2
+  step 7d).
 
 **Modified**
 - `core/cvxif_example/include/cvxif_instr_pkg.sv` — `DELAY`/`CDFG_DEMO` opcodes + entries (Phase 2 step 7c removed the two entries; the opcode values stay for the frozen Phase-1 engine and the testbenches).
@@ -236,7 +255,8 @@ only exercisable at module level — the remaining testbench work.
 - `core/cvxif_example/cvxif_example_coprocessor.sv` — engine instance, issue routing, result arbiter, commit/backpressure wiring; since Phase 2 step 6 also `cdfg_decode()` of the instruction for the engine, and since step 7b the CDFG issue path that answers CDFG instructions from the table; since step 7c a simulation-only check that `instr_decoder` and `cdfg_decode()` never both claim an instruction.
 - `core/include/issue_stage.sv`, `core/issue_read_operands.sv`, `core/include/build_config_pkg.sv` — rs3 forwarding fixes.
 - `core/Flist.cva6`, `core/Flist.cva6_gate` — added `include/cdfg_cfg_pkg.sv`, `cdfg_engine.sv`, `cdfg_prov_delay.sv`, `cdfg_prov_demo.sv`, `cdfg_prov_bank.sv` and `cdfg_dispatch.sv`.
-- `verif/tests/custom/cv_xif/cvxif_macros.h` — `cus_delay` / `cus_cdfg_demo` macros.
+- `verif/tests/custom/cv_xif/cvxif_macros.h` — `cus_delay` / `cus_cdfg_demo` macros; since
+  Phase 2 step 7d also the class-encoded `cus_delay_cls` / `cus_cdfg_demo_cls`.
 - `verif/tests/testlist_cvxif.yaml` — testlist entries.
 
 ## 9. Build & run

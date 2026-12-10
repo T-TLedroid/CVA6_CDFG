@@ -82,6 +82,26 @@
     .insn r MADD, 0x2, \lat, \rd, \rs1, \rs2, \rs3
 .endm
 
+# Class-encoded forms of the two CDFG instructions (AutoISA Direct-CI Phase 2,
+# config/cdfg/cdfg_table.yaml): one opcode class, NMADD, with the CDFG id in
+# funct3 and the parameters in instr[31:25]. Same operands and results as the
+# legacy macros above, which stay valid (they are the table's legacy aliases).
+# Named <mnemonic>_cls; their .insn lines are the templates printed by
+# `python3 util/gen_cdfg_cfg.py --list`, and util/test_gen_cdfg_cfg.py checks
+# that every CDFG in the table has one that assembles to its class encoding.
+#
+# CUS_DELAY_CLS rd, rs1, lat -> id 1; lat in funct7[2:0], funct7[6:3] = 0.
+# The rs3 field (instr[31:27]) is x0 or, for lat >= 4, x1; the coprocessor
+# reports it as not read, so the core does not wait for it.
+.macro  cus_delay_cls rd, rs1, lat
+    .insn r NMADD, 0x1, \lat, \rd, \rs1, x0
+.endm
+
+# CUS_CDFG_DEMO_CLS rd, rs1, rs2, rs3, lat -> id 2; lat in funct2 (R4 form).
+.macro  cus_cdfg_demo_cls rd, rs1, rs2, rs3, lat
+    .insn r NMADD, 0x2, \lat, \rd, \rs1, \rs2, \rs3
+.endm
+
 # CUS_ADD_RS3_RTYPE rs3, rs1, rs2 -> .insn r MADD, 0x1, 0x4, rs3, rs1, rs2
 .macro  cus_add_rs3_rtype rs1, rs2, rs3
     .insn r MADD, 0x1, 0x4, \rs3, \rs1, \rs2

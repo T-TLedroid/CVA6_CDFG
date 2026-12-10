@@ -60,6 +60,16 @@ testlist:
     iterations: 1
     asm_tests: <path_var>/custom/cv_xif/cvxif_cdfg_demo.S
 
+  - test: cvxif_cdfg_class
+    <<: *common_test_config_lgcc
+    iterations: 1
+    asm_tests: <path_var>/custom/cv_xif/cvxif_cdfg_class.S
+
+  - test: cvxif_cdfg_class_illegal
+    <<: *common_test_config_lgcc
+    iterations: 1
+    asm_tests: <path_var>/custom/cv_xif/cvxif_cdfg_class_illegal.S
+
   - test: autoisa_direct_ci_correctness
     <<: *common_test_config_lgcc
     iterations: 1

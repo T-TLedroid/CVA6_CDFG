@@ -17,7 +17,7 @@
 | 4 Provider `delay` | **Done** (2026-12-04) | `cdfg_prov_delay.sv`, wrapped by `cdfg_prov_legacy.sv`. Evidence below |
 | 5 Provider `cdfg_demo` | **Done** (2026-12-04) | `cdfg_prov_demo.sv`; `cdfg_prov_legacy.sv` now only selects between the two providers. Evidence below |
 | 6 Dispatcher | **Done** (2026-12-09) | `cdfg_dispatch.sv` + generated `cdfg_prov_bank.sv`; the engine carries `{idx, param}` from `cdfg_decode()`. Evidence below |
-| 7 Decoder generalization | **In progress** (planned 2026-12-09) | Plan in §4.1: four gated sub-steps 7a-7d. Decisions 7-11 in §7; decision 6 amended (the queue stores the CDFG id). 7a, 7b and 7c done (2026-12-09); evidence below |
+| 7 Decoder generalization | **Done** (2026-12-09) | Plan in §4.1: four gated sub-steps 7a-7d, one commit each. Decisions 7-11 in §7; decision 6 amended (the queue stores the CDFG id). `cdfg_decode()` alone decides which instructions are CDFGs, and class-encoded instructions run through the real core. Evidence below |
 | 8-15 | Not started | |
 
 **Evidence for step 3** (the refactor is required to change nothing observable):
@@ -130,6 +130,58 @@ observable).
   stopped `cvxif_delay` at cycle 927, its first CDFG issue (`CDFG DECODE CLAIMED TWICE
   instr=000526fb: instr_decoder opcode NOP, cdfg_decode idx=0 id=1`): the new check is
   compiled in and reached. The file was restored and checked against its checksum.
+
+**Evidence for step 7d** (class-encoded instructions in the real core, decision 10; tests
+only, no RTL change).
+- Full core: 7/7 tests `SUCCESS`, the seven existing CSVs byte-identical, 332 unit checks;
+  the core was rebuilt and its warning list is identical to step 6c's; the check of decision 9
+  stayed silent in all seven tests. `class_events.csv` and `class_latency.csv` are new
+  baseline files; a second run reproduced all nine CSVs byte for byte.
+- `cvxif_cdfg_class.S`, 18 cases, `SUCCESS` after 1,356 cycles with 21 engine `ACCEPT`s:
+  the first class-encoded instructions through the real core. `cus_delay_cls` for `lat_sel`
+  0-7 and `cus_cdfg_demo_cls` for 0-3, every result checked; a load into rs1 just before
+  `cus_delay_cls`; rs1 the pending result of an earlier class instruction; a Phase-1 alias
+  and a class instruction queued together. The mean latencies in `class_latency.csv` equal
+  the table's (delay 1/2/4/8/16/32/1/1, demo 3/6/12/24). Unused rs3: `cus_delay_cls` with
+  `lat_sel` 5 and x1 in its rs3 field took 38 cycles right after a divide into x1, and 38
+  after the same divide into t5 (each the second, warm run; both values are stored to memory
+  and so appear in the commit trace). The test requires at least 32 and a difference of at
+  most 4.
+- `cvxif_cdfg_class_illegal.S`, `SUCCESS` after 2,316 cycles with no `ACCEPT`: ids 3-7 and
+  `cus_delay_cls` with parameter bit 28 set each raise an illegal-instruction exception, with
+  rd still holding its marker, `mcause == 2` and `mepc` at the instruction; six traps in
+  all. Control: id 0 still reaches the ALU's `cus_add_rs3_nmadd`. Two deviations from §4.1:
+  the BSP's default `handle_trap` ends the test (exit code 1337) instead of skipping the
+  instruction, so the test defines its own, which records the trap count, `mcause` and
+  `mepc`, skips the instruction for cause 2 and ends the test for any other cause; `mcause`
+  and `mepc` are therefore checked directly. And the control uses x0 as rs3 and expects
+  `~(rs1 + rs2)`, because on `cv32a65x` the ALU ignores rs3 (design doc §6 note; see the
+  rs3 gating below).
+- Generator tests 11/11. The new `test_class_macros_assemble` assembles both `_cls` macros
+  and decodes each word against the table's `.insn` template (a deliberately wrong macro
+  fails it); `test_latency_matches_measured_csv` reads `class_latency.csv` as well.
+- Configuration checks (343,420 checks, 0 failed), equivalence (same trace-line counts),
+  contract self-test and timing: identical to 7c. The YAML gained only a comment.
+- Every CDFG instruction was accepted exactly once: in each of the seven tests the number of
+  engine `ACCEPT`s equals the number of CDFG instructions in the commit trace (0, 10, 6,
+  152, 8, 21, 0). An accept while the core still stalls the instruction is always followed
+  by another accept of it, so equal counts also mean that no CDFG was accepted before every
+  register it reads was valid, rs3 included (see the rs3 gating in the last break).
+- One-off breaks (decision 11), each run on the real core, the coprocessor restored from git
+  afterwards:
+  - accepting every class id stopped `cvxif_cdfg_class_illegal` at case 1 (id 3 accepted
+    instead of trapping; exit code 1 after 971 cycles);
+  - ignoring `rs_valid[0]` on the CDFG path stopped `cvxif_cdfg_class` at case 13, the load
+    into rs1 (exit code 13);
+  - `register_read[2] = 1` for delay stopped `cvxif_cdfg_class` at case 18 (exit code 18):
+    the run with the divide into x1 took 97 cycles against 38. The core's rs3 fault did not
+    hide it. The run showed something else: the coprocessor accepted the first timed delay
+    four times (cycles 1073, 1074, 1075 and, once a queue entry was free again, 1109; same
+    transaction id and rd) and the second three times, so 26 `ACCEPT`s for the test's 21
+    CDFG instructions. On `cv32a65x` the coprocessor does not wait for `rs_valid[2]` while
+    the core does, so the core presents the stalled instruction again and the coprocessor
+    takes it again: a likely cause of the Phase-1 rs3 fault, not fixed here (§6 risk 3,
+    design doc §5).
 
 **State of the RTL.** Changed: `core/cvxif_example/cdfg_engine.sv` (lifecycle only since
 step 3; since step 6 the queue holds the table index and parameter field instead of the
@@ -281,7 +333,7 @@ means `git status --short results/` prints nothing (CSVs byte-identical to the b
 | 4 | **Provider: `delay`** wrapping existing behaviour (`1<<lat_sel` cycles, rd=rs1). **DONE** (2026-12-04) | `cdfg_prov_delay.sv` | Must reproduce `engine_lat` 1/2/4/8/16, and 32/1/1 for `lat_sel` 5/6/7 (decision 5). Carve it out of `cdfg_prov_legacy.sv`; add it to the contract testbench; equivalence must stay green |
 | 5 | **Provider: `cdfg_demo`** (3-stage graph, internal mul/add regs move here). **DONE** (2026-12-04) | `cdfg_prov_demo.sv` | Must reproduce 3/6/12/24, and per stage 16/32/1/1 for `lat_sel` 4-7 (only the equivalence check drives those; decision 5). Same gates as step 4 |
 | 6 | **Dispatcher/registry** driven by config table; kill → `abort` routing. **DONE** (2026-12-09) | `cdfg_dispatch.sv`, generated `cdfg_prov_bank.sv` | Three gated sub-steps (6a package in the builds, 6b decision 6 with the old wrapper, 6c dispatcher); evidence in §0. `cdfg_prov_legacy.sv` deleted |
-| 7 | **Decoder/coprocessor generalization**: `cdfg_decode()` decides which instructions are CDFGs and the coprocessor answers them (accept, writeback, `register_read`, operands, job identity) from the table; a class instruction whose id is not configured is rejected; the engine's queue entry stores the CDFG id (decision 6); class-encoded instructions run through the real core | edits to `cdfg_engine.sv`, `cvxif_example_coprocessor.sv`, `cvxif_instr_pkg.sv`, `instr_decoder.sv`, `cdfg_cfg_check_tb.sv`, `cvxif_macros.h`; new `cdfg_phase1_decode_ref_pkg.sv` (frozen), `cvxif_cdfg_class.S`, `cvxif_cdfg_class_illegal.S`, two CSVs | Planned in §4.1 (decisions 7-11). The first draft of this row generated `CoproInstr` decode entries and widened `opcode_t` if it ran out; decision 7 replaced that: no CDFG uses an `opcode_t` value, and `instr_decoder` returns to its upstream form. The first run of a class-encoded instruction through the real core happens here (so far only the Phase-1 aliases have run through it) |
+| 7 | **Decoder/coprocessor generalization** (**DONE** 2026-12-09, sub-steps 7a-7d): `cdfg_decode()` decides which instructions are CDFGs and the coprocessor answers them (accept, writeback, `register_read`, operands, job identity) from the table; a class instruction whose id is not configured is rejected; the engine's queue entry stores the CDFG id (decision 6); class-encoded instructions run through the real core | edits to `cdfg_engine.sv`, `cvxif_example_coprocessor.sv`, `cvxif_instr_pkg.sv`, `instr_decoder.sv`, `cdfg_cfg_check_tb.sv`, `cvxif_macros.h`; new `cdfg_phase1_decode_ref_pkg.sv` (frozen), `cvxif_cdfg_class.S`, `cvxif_cdfg_class_illegal.S`, two CSVs | Planned in §4.1 (decisions 7-11). The first draft of this row generated `CoproInstr` decode entries and widened `opcode_t` if it ran out; decision 7 replaced that: no CDFG uses an `opcode_t` value, and `instr_decoder` returns to its upstream form. The first run of a class-encoded instruction through the real core happened in 7d (until then only the Phase-1 aliases had run through it) |
 | 8 | **Regression gate** after 3–7: full Phase-1 suite, results bit-identical latencies | Green run | No behavior change allowed yet. Already enforced continuously since step 3 by the equivalence stage |
 | 9 | **Variable-latency provider** (§7.2) end-to-end: config entry, provider, macro, reference model, directed test, randomized test | `cdfg_prov_<new>.sv`, tests | Proves the goal |
 | 10 | **Trace/CSV extension**: `cdfg_id` and `job_seq` in `[cdfg]` events and `events/latency/overlap.csv`; update `cdfg_events_to_csv.py` | Updated tooling | Needed to tell CDFGs and reused ids apart |
@@ -399,9 +451,14 @@ The existing demo is a fixed 3-stage mul/add/xor graph. The new CDFG should diff
    gate; keep the Phase-1 unit TB unchanged until the refactor passes it as-is.
    Known hazards found while writing the contract (stale `killed` flag vs. `abort_i`, unreachable
    `E_HOLD`, `DONE` trace on a level signal) are listed in §0 and in the contract doc §5.
-2. **Opcode / bit budget.** Settled in step 2 (§7.1): NMADD opcode, 7 usable ids, 7 parameter bits for <=2-operand CDFGs and 2 for 3-operand ones. Remaining exposure: the class sits in the FP R4 opcode space, so it only works on targets without the F extension (true for `cv32a65x`, and already true of Phase-1 `cus_mac` / `cus_cdfg_demo`); and class-encoded instructions have not yet run through the real core (step 7).
+2. **Opcode / bit budget.** Settled in step 2 (§7.1): NMADD opcode, 7 usable ids, 7 parameter bits for <=2-operand CDFGs and 2 for 3-operand ones. Remaining exposure: the class sits in the FP R4 opcode space, so it only works on targets without the F extension (true for `cv32a65x`, and already true of Phase-1 `cus_mac` / `cus_cdfg_demo`). Class-encoded instructions run through the real core since step 7d.
 3. **rs3 forwarding bug** (known limitation in Phase-1 results §2): randomized full-core tests
    of any rs3-using CDFG remain flaky. Out of scope for Phase 2: the new provider uses <=2 operands and rs3-using CDFGs (`cdfg_demo`) stay verified engine-direct for randomized tests.
+   *Found in step 7d, not fixed:* a likely cause sits in the coprocessor, not the core. On
+   `cv32a65x` the coprocessor gets `NrRgprPorts = 6`, so its `NrRgprPorts == 3` guards are
+   false and it never waits for `rs_valid[2]`; the core stalls on the pending rs3 and presents
+   the instruction again, and the coprocessor accepts it again (design doc §5, "rs3 gating").
+   A fix would be a decision of its own: it changes when `cus_cdfg_demo` and `cus_mac` issue.
 4. **Timing/area of the dispatch mux** is irrelevant for simulation but should be noted for
    later synthesis; keep provider outputs registered.
 5. **Scope creep.** Runtime interpretation of arbitrary graphs and multi-engine concurrency are
@@ -444,7 +501,7 @@ The existing demo is a fixed 3-stage mul/add/xor graph. The new CDFG should diff
 
 Checked, not assumed:
 - No class or alias encoding overlaps any `CoproInstr` entry, and the live decoder accepts no instruction `cdfg_decode()` matches (consistency testbench, rules K3/K6). Since step 7c the aliases are also checked against the frozen Phase-1 table (K1/K2/K4/K5).
-- For a <=2-operand CDFG the core still presents `x[instr[31:27]]` as rs3, but drops the dependency when the coprocessor answers `register_read[2]=0` (`core/issue_read_operands.sv`, the `~x_issue_resp_i.register_read[2]` branch). Read in the code; first exercised at run time in step 7.
+- For a <=2-operand CDFG the core still presents `x[instr[31:27]]` as rs3, but drops the dependency when the coprocessor answers `register_read[2]=0` (`core/issue_read_operands.sv`, the `~x_issue_resp_i.register_read[2]` branch). Read in the code, and confirmed at run time in step 7d: `cus_delay_cls` with x1 in its rs3 field, issued right after a long divide into x1, takes as long as with any other register there (38 cycles both; `cvxif_cdfg_class.S`, cases 16-18). With `register_read[2]` forced to 1 it took 97.
 
 Known limits and the way out:
 - 7 CDFGs. More ids: add a second R4 opcode (MSUB or NMSUB, also with only `funct3=000` in use) as a further class opcode.
