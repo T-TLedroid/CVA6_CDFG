@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
 # run_autoisa_direct_ci_all.sh -- the one documented command for AutoISA
-# Direct-CI Phase-1 verification (AUTOISA_DIRECT_CI_TUTORIAL.md §13 reproducibility).
+# Direct-CI verification: the Phase-1 checks (AUTOISA_DIRECT_CI_TUTORIAL.md §13
+# reproducibility) and the Phase-2 stages (AUTOISA_DIRECT_CI_PHASE2_PLAN.md).
 #
 # Runs, in order:
 #   1. the cdfg_engine module unit testbench (commit/kill matrix, backpressure,
@@ -31,7 +32,7 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$REPO"
 
 echo "############################################################"
-echo "# AutoISA Direct-CI Phase-1 verification"
+echo "# AutoISA Direct-CI verification (Phase 1 + Phase 2)"
 echo "############################################################"
 
 echo
@@ -72,7 +73,7 @@ fi
 
 echo
 echo "############################################################"
-echo "# ALL PHASE-1 VERIFICATION PASSED"
+echo "# ALL AUTOISA DIRECT-CI VERIFICATION PASSED"
 echo "# reports:"
 ls -1 "$REPO"/results/autoisa_direct_ci/*.csv 2>/dev/null | sed 's/^/#   /'
 echo "############################################################"

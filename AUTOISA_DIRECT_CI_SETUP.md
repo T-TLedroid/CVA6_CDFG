@@ -26,7 +26,7 @@ Expected output of the one command:
 | `[4/6]` CDFG configuration checks (Phase 2) | `cdfg_cfg_pkg.sv is up to date`, `cdfg_prov_bank.sv is up to date`, `[gen_cdfg_cfg test] 10 passed, 0 failed, 0 skipped`, `[cdfg_cfg_check] PASS: ... 0 failed`, `=== CDFG configuration checks: PASS ===` |
 | `[5/6]` engine equivalence (Phase 2) | three `seed N PASS: 300000 cycles, outputs identical, event traces identical`, eleven `mutation ... rejected: ...  ok`, `=== engine equivalence: PASS ===` |
 | `[6/6]` CDFG timing check (Phase 2) | one `[cdfg_timing] ok ...` line per provider and engine per variant (9 today: 3 designs x 3 variants), `[cdfg_timing] PASS: all N (design, variant) pairs at or below 0.90 of the core multiplier`, `=== CDFG timing check: PASS ===` |
-| end | `ALL PHASE-1 VERIFICATION PASSED`, exit status 0 |
+| end | `ALL AUTOISA DIRECT-CI VERIFICATION PASSED`, exit status 0 |
 
 Stage 2 rewrites `results/autoisa_direct_ci/*.csv`. They are deterministic, so
 `git status --short results/` printing nothing means the run reproduced the committed results.
