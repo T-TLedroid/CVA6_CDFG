@@ -140,7 +140,7 @@ rewritten in `out/summary.md`.
    If it is made, change `MAX_RATIO` in `verif/regress/autoisa_direct_ci_timing.sh` and record
    the reason in this section.
 
-## Results (2026-12-09, Yosys 0.71+220, Nangate45 typical)
+## Results (2026-12-10, three CDFGs, Yosys 0.71+220, Nangate45 typical)
 
 Headline variant `booth_ks`:
 
@@ -148,16 +148,20 @@ Headline variant `booth_ks`:
 |---|---:|---:|---:|---|---:|---:|---|
 | cdfg_prov_delay | 39 | 335 | 0.31 | `cnt_q` → `cnt_q` | 0.18 | 0.16 | `ack_i` → `a_q` |
 | cdfg_prov_demo | 205 | 4889 | 1.32 | `b_q` → `mul_q` | 0.78 | 0.19 | `ack_i` → `a_q` |
-| cdfg_engine | 531 | 7674 | 1.33 | `demo.b_q` → `demo.mul_q` | 0.78 | 0.53 | `commit_id_i` → `delay.cnt_q` |
+| cdfg_prov_varmul | 97 | 1170 | 0.77 | `b_q` → `acc_q` | 0.45 | 0.08 | `start_i` → `busy_q` |
+| cdfg_engine | 630 | 8939 | 1.30 | `demo.b_q` → `demo.mul_q` | 0.76 | 0.48 | `commit_id_i` → `varmul.a_q` |
 | core_multiplier | 108 | 7976 | 1.70 | `mult_valid_i` → `mult_result_q` | 1.00 | – | |
 
 The same comparison in all three variants:
 
-| variant | core multiplier (ns) | cdfg_prov_demo | vs mult | cdfg_engine | vs mult |
-|---|---:|---:|---:|---:|---:|
-| `booth_ks` | 1.70 | 1.32 | 0.78 | 1.33 | 0.78 |
-| `booth` | 2.58 | 1.65 | 0.64 | 1.60 | 0.62 |
-| `array` | 2.63 | 1.56 | 0.59 | 1.58 | 0.60 |
+| variant | core multiplier (ns) | cdfg_prov_demo | vs mult | cdfg_prov_varmul | vs mult | cdfg_engine | vs mult |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `booth_ks` | 1.70 | 1.32 | 0.78 | 0.77 | 0.45 | 1.30 | 0.76 |
+| `booth` | 2.58 | 1.65 | 0.64 | 1.12 | 0.43 | 1.62 | 0.63 |
+| `array` | 2.63 | 1.56 | 0.59 | 1.12 | 0.43 | 1.59 | 0.60 |
+
+With two CDFGs (2026-12-09) the engine measured 1.33 / 1.60 / 1.58 ns (531 flops, 7674 µm² in
+`booth_ks`); the providers and the multiplier are unchanged.
 
 What the numbers say:
 
@@ -169,10 +173,14 @@ What the numbers say:
     likely be the longest single-cycle path; see Limits. Which flow the target chip uses has to
     be settled with whoever owns its synthesis.
 - **`cus_delay` is trivial.** Its slowest path is the 6-bit counter, 0.31 ns.
-- **The engine adds no longer path.** With both providers inside it, the worst path is still the
-  demo's multiply.
+- **`cus_varmul` fits easily.** Its slowest path is one partial product into the accumulator
+  (`b_q` → `acc_q`: the select by `b_q[0]` and a 32-bit add), 0.43 to 0.45 of the core
+  multiplier's. The early end costs a 31-bit zero test of `b_q`, which drives `done_o`.
+- **The engine adds no longer path.** With all three providers inside it, the worst path is
+  still the demo's multiply.
   - Engine control, the dispatcher and `cdfg_decode()` into the queue all stay under 0.55 ns.
-  - The longest path from an input (0.53 ns, `commit_id_i` → provider abort) is the kill path.
+  - The longest path from an input (0.48 to 0.51 ns, `commit_id_i` → provider abort) is the
+    kill path.
     The current core ties `commit_kill` to 0 (`core/cvxif_issue_register_commit_if_driver.sv`),
     so a full-core build would remove that logic until kill is enabled.
 - **The adder architecture moves the ratio.** Kogge-Stone shortens the core multiplier's 64-bit
@@ -201,14 +209,17 @@ datapaths.
 | table entries | worst path into an output (ns) | from -> to | vs mult (`booth_ks`) |
 |---:|---:|---|---:|
 | 2 (`delay`, `cdfg_demo`) | 0.37 in all three variants | `issue_req.instr[28]` -> `issue_ready` | 0.22 |
+| 3 (+ `varmul`, 2026-12-10) | 0.43 in all three variants | `issue_req.instr[13]` -> `issue_ready` | 0.25 |
 
-- `instr[28]` is in the parameter field, which `cdfg_decode()` compares with each CDFG's
-  must-be-zero bits; the hit then selects the CDFG or the ALU answer for `issue_ready`. That
-  is the logic that grows with every table entry. Phase-2 step 9 adds a third entry and
-  repeats this measurement.
+- `cdfg_decode()` compares the instruction with every entry's mask and then selects the CDFG
+  or the ALU answer for `issue_ready`; that is the logic that grows with every table entry.
+- With two entries the worst start was `instr[28]` (bit 236 of `cvxif_req_i`), a parameter
+  bit compared with each CDFG's must-be-zero bits. With three it is `instr[13]` (bit 221),
+  funct3[1] in the id field, which now separates ids 1, 2 and 3. The third entry added
+  0.06 ns.
 - It is only the coprocessor's share: the path starts in core registers and ends in core
   registers, and the core logic on both sides is not measured. So there is no budget and no
-  check, only the trend. For scale, 0.37 ns is about a fifth of the core multiplier's path.
+  check, only the trend. For scale, 0.43 ns is about a quarter of the core multiplier's path.
 
 These numbers go stale as the RTL changes. Rerun the script to refresh them; every run of the
 regression command also rewrites `out/summary.md`. The tables above are not updated

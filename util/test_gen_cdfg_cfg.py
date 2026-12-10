@@ -54,9 +54,10 @@ def by_name(raw, name):
 # --------------------------------------------------------------------------
 # Negative cases: (description, mutation of the raw document, expected error text)
 # --------------------------------------------------------------------------
-def _third(raw, **changes):
-    """Append a third, valid 2-operand CDFG, then apply changes to it."""
-    c = {"id": 3, "name": "extra", "mnemonic": "cus_extra", "provider": "cdfg_prov_extra",
+def _extra(raw, **changes):
+    """Append a valid 2-operand CDFG (id 4, free in the committed table), then
+    apply changes to it."""
+    c = {"id": 4, "name": "extra", "mnemonic": "cus_extra", "provider": "cdfg_prov_extra",
          "operands": [{"reg": "rs1", "name": "a"}, {"reg": "rs2", "name": "b"}],
          "params": [], "result": {"writeback": True, "status_width": 0},
          "reference": "a + b", "latency": "2"}
@@ -75,52 +76,52 @@ NEGATIVE = [
     ("reserved id", lambda r: by_name(r, "delay").update(id=0), "is reserved"),
     ("id outside the field", lambda r: by_name(r, "delay").update(id=8), "outside 0..7"),
     ("duplicate id", lambda r: by_name(r, "delay").update(id=2), "duplicate id"),
-    ("duplicate name", lambda r: _third(r, name="delay"), "duplicate name"),
-    ("duplicate mnemonic", lambda r: _third(r, mnemonic="cus_delay"), "duplicate mnemonic"),
-    ("bad name", lambda r: _third(r, name="Extra"), "lower_snake_case"),
+    ("duplicate name", lambda r: _extra(r, name="delay"), "duplicate name"),
+    ("duplicate mnemonic", lambda r: _extra(r, mnemonic="cus_delay"), "duplicate mnemonic"),
+    ("bad name", lambda r: _extra(r, name="Extra"), "lower_snake_case"),
     ("operands out of order",
-     lambda r: _third(r, operands=[{"reg": "rs2", "name": "b"}, {"reg": "rs1", "name": "a"}]),
+     lambda r: _extra(r, operands=[{"reg": "rs2", "name": "b"}, {"reg": "rs1", "name": "a"}]),
      "rs1, rs2, rs3 order"),
     ("operand register repeated",
-     lambda r: _third(r, operands=[{"reg": "rs1", "name": "a"}, {"reg": "rs1", "name": "b"}]),
+     lambda r: _extra(r, operands=[{"reg": "rs1", "name": "a"}, {"reg": "rs1", "name": "b"}]),
      "rs1, rs2, rs3 order"),
     ("unknown operand register",
-     lambda r: _third(r, operands=[{"reg": "rs4", "name": "a"}], reference="a"), "not one of"),
+     lambda r: _extra(r, operands=[{"reg": "rs4", "name": "a"}], reference="a"), "not one of"),
     ("too many parameter bits with rs3",
      lambda r: by_name(r, "cdfg_demo")["params"][0].update(width=3, values=[0]),
      "only 2 are available"),
     ("too many parameter bits without rs3",
-     lambda r: _third(r, params=[{"name": "p", "width": 4}, {"name": "q", "width": 4}]),
+     lambda r: _extra(r, params=[{"name": "p", "width": 4}, {"name": "q", "width": 4}]),
      "only 7 are available"),
     ("parameter value outside its width",
      lambda r: by_name(r, "delay")["params"][0].update(values=[0, 8]), "outside 0..7"),
     ("operand and parameter share a name",
-     lambda r: _third(r, params=[{"name": "a", "width": 1}]), "must be unique"),
+     lambda r: _extra(r, params=[{"name": "a", "width": 1}]), "must be unique"),
     ("register name used as a parameter name",
-     lambda r: _third(r, params=[{"name": "rd", "width": 1}]), "register name"),
-    ("reference uses an unknown name", lambda r: _third(r, reference="a + z"), "unknown name"),
-    ("reference uses a function call", lambda r: _third(r, reference="abs(a)"), "may be called"),
-    ("reference uses division", lambda r: _third(r, reference="a / b"), "not allowed"),
-    ("comparison used as a value", lambda r: _third(r, reference="a < b"),
+     lambda r: _extra(r, params=[{"name": "rd", "width": 1}]), "register name"),
+    ("reference uses an unknown name", lambda r: _extra(r, reference="a + z"), "unknown name"),
+    ("reference uses a function call", lambda r: _extra(r, reference="abs(a)"), "may be called"),
+    ("reference uses division", lambda r: _extra(r, reference="a / b"), "not allowed"),
+    ("comparison used as a value", lambda r: _extra(r, reference="a < b"),
      "only allowed as the condition"),
-    ("conditional on a non-comparison", lambda r: _third(r, reference="a if b else 0"),
+    ("conditional on a non-comparison", lambda r: _extra(r, reference="a if b else 0"),
      "must be one comparison"),
     ("conditional on a chained comparison",
-     lambda r: _third(r, reference="a if 0 < a < b else b"), "must be one comparison"),
+     lambda r: _extra(r, reference="a if 0 < a < b else b"), "must be one comparison"),
     ("conditional on a boolean operator",
-     lambda r: _third(r, reference="a if a < 1 and b < 1 else b"), "must be one comparison"),
+     lambda r: _extra(r, reference="a if a < 1 and b < 1 else b"), "must be one comparison"),
     ("conditional uses an unknown name",
-     lambda r: _third(r, latency="1 if z < 2 else 2"), "unknown name"),
+     lambda r: _extra(r, latency="1 if z < 2 else 2"), "unknown name"),
     ("call of an unknown function",
-     lambda r: _third(r, latency="popcount(b) + 1"), "may be called"),
+     lambda r: _extra(r, latency="popcount(b) + 1"), "may be called"),
     ("call of a method",
-     lambda r: _third(r, latency="math.bitlen(b) + 1"), "may be called"),
+     lambda r: _extra(r, latency="math.bitlen(b) + 1"), "may be called"),
     ("bitlen with two arguments",
-     lambda r: _third(r, latency="bitlen(a, b) + 1"), "exactly one positional"),
+     lambda r: _extra(r, latency="bitlen(a, b) + 1"), "exactly one positional"),
     ("bitlen with a keyword argument",
-     lambda r: _third(r, latency="bitlen(x=b) + 1"), "exactly one positional"),
+     lambda r: _extra(r, latency="bitlen(x=b) + 1"), "exactly one positional"),
     ("bitlen latency below one cycle",
-     lambda r: _third(r, latency="bitlen(b)"), "below 1 cycle"),
+     lambda r: _extra(r, latency="bitlen(b)"), "below 1 cycle"),
     ("latency below one cycle", lambda r: by_name(r, "delay").update(latency="lat_sel"),
      "below 1 cycle"),
     ("writeback without reference", lambda r: by_name(r, "delay").pop("reference"),
@@ -147,7 +148,7 @@ NEGATIVE = [
      lambda r: by_name(r, "delay")["legacy_alias"].update(
          mask="11110_00_00000_00000_1_11_00001_1111111"), "rd field"),
     ("two CDFGs share an encoding",
-     lambda r: _third(r, operands=[{"reg": "rs1", "name": "a"}], reference="a",
+     lambda r: _extra(r, operands=[{"reg": "rs1", "name": "a"}], reference="a",
                       params=[{"name": "p", "width": 3}],
                       legacy_alias=copy.deepcopy(by_name(r, "delay")["legacy_alias"])),
      "overlap"),
@@ -226,6 +227,9 @@ def test_table_values():
                       param_mask=0b111, alias=(0x0000207B, 0xF000707F)),
         "cdfg_demo": dict(id=2, instr=0x0000204F, mask=0x0000707F, register_read=0b111,
                           param_mask=0b11, alias=(0x00002043, 0x0000707F)),
+        # no parameters: all of instr[31:25] is in the mask; no legacy alias
+        "varmul": dict(id=3, instr=0x0000304F, mask=0xFE00707F, register_read=0b011,
+                       param_mask=0, alias=None),
     }
     got = {c["name"]: c for c in t["cdfgs"]}
     assert set(got) == set(want), sorted(got)
@@ -235,7 +239,8 @@ def test_table_values():
 
 
 def test_generated_file_is_current():
-    text = g.render_sv(g.validate(raw_table()))
+    table = g.validate(raw_table())
+    text = g.render_sv(table)
     assert text == g.render_sv(g.validate(raw_table())), "rendering is not deterministic"
     with open(g.DEFAULT_SV, encoding="utf-8") as f:
         assert f.read() == text, "cdfg_cfg_pkg.sv is stale; run python3 util/gen_cdfg_cfg.py"
@@ -248,13 +253,18 @@ def test_generated_file_is_current():
             contextlib.redirect_stderr(quiet):
         assert g.main(["--check"]) == 0
         stale = os.path.join(d, "pkg.sv")
+        n = len(table["cdfgs"])
+        bad = text.replace(f"NbCdfg = {n};", f"NbCdfg = {n + 1};")
+        assert bad != text, "stale-package corruption did not apply"
         with open(stale, "w", encoding="utf-8") as f:
-            f.write(text.replace("NbCdfg = 2", "NbCdfg = 3"))
+            f.write(bad)
         assert g.main(["--check", "--sv-out", stale]) == 1, "--check accepted a stale file"
         assert g.main(["--check", "--sv-out", os.path.join(d, "missing.sv")]) == 1
         stale = os.path.join(d, "bank.sv")
+        bad = bank.replace("start_i[1]", "start_i[0]")
+        assert bad != bank, "stale-bank corruption did not apply"
         with open(stale, "w", encoding="utf-8") as f:
-            f.write(bank.replace("start_i[1]", "start_i[0]"))
+            f.write(bad)
         assert g.main(["--check", "--bank-out", stale]) == 1, "--check accepted a stale bank"
         assert g.main(["--check", "--bank-out", os.path.join(d, "missing.sv")]) == 1
 

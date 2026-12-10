@@ -12,7 +12,10 @@
 // cdfg_provider_checker watches the new engine <-> provider boundary, so an
 // engine that breaks the provider contract fails with CONTRACT VIOLATION even
 // if the outputs happen to agree. Further checkers are bound to every
-// cdfg_prov_delay and cdfg_prov_demo instance behind its dispatcher.
+// cdfg_prov_delay, cdfg_prov_demo and cdfg_prov_varmul instance behind its
+// dispatcher. The stimulus issues only the two Phase-1 operations (the
+// reference knows no others), so varmul stays idle here; its checker is what
+// catches an ack or abort routed to it.
 //
 // Stimulus is random and deliberately harsher than the real core (which never
 // kills and never applies result backpressure): commit or kill at any time and
@@ -133,6 +136,13 @@ module cdfg_engine_equiv_tb;
   );
   bind cdfg_prov_demo cdfg_provider_checker #(
       .XLEN(XLEN), .STATUS_W(STATUS_W), .NAME("cdfg_prov_demo")
+  ) i_contract_chk (
+      .clk_i(clk_i), .rst_ni(rst_ni),
+      .start_i(start_i), .abort_i(abort_i), .ack_i(ack_i),
+      .idle_i(idle_o), .done_i(done_o), .result_i(result_o), .status_i(status_o)
+  );
+  bind cdfg_prov_varmul cdfg_provider_checker #(
+      .XLEN(XLEN), .STATUS_W(STATUS_W), .NAME("cdfg_prov_varmul")
   ) i_contract_chk (
       .clk_i(clk_i), .rst_ni(rst_ni),
       .start_i(start_i), .abort_i(abort_i), .ack_i(ack_i),

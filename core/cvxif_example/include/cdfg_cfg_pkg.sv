@@ -14,14 +14,15 @@
 //   id  name        provider          operands       params
 //   1   delay       cdfg_prov_delay   rs1            lat_sel[3]
 //   2   cdfg_demo   cdfg_prov_demo    rs1,rs2,rs3    lat_sel[2]
+//   3   varmul      cdfg_prov_varmul  rs1,rs2        -
 
 package cdfg_cfg_pkg;
 
   localparam int unsigned CdfgIdWidth = 3;
   localparam int unsigned CdfgParamWidth = 7;
   localparam int unsigned CdfgStatusWidth = 1;
-  localparam int unsigned NbCdfg = 2;
-  localparam int unsigned CdfgIdxWidth = 1;
+  localparam int unsigned NbCdfg = 3;
+  localparam int unsigned CdfgIdxWidth = 2;
   localparam logic [6:0] CdfgClassOpcode = 7'b1001111;  // NMADD
 
   typedef logic [CdfgIdWidth-1:0] cdfg_id_t;
@@ -31,10 +32,12 @@ package cdfg_cfg_pkg;
   // Stable identity of each CDFG (the value of the instruction's id field).
   localparam cdfg_id_t CDFG_ID_DELAY = 3'd1;
   localparam cdfg_id_t CDFG_ID_CDFG_DEMO = 3'd2;
+  localparam cdfg_id_t CDFG_ID_VARMUL = 3'd3;
 
   // Position of each CDFG in CdfgCfg (dense; used to index the providers).
   localparam int unsigned CDFG_IDX_DELAY = 0;
   localparam int unsigned CDFG_IDX_CDFG_DEMO = 1;
+  localparam int unsigned CDFG_IDX_VARMUL = 2;
 
   typedef struct packed {
     cdfg_id_t    id;
@@ -88,6 +91,26 @@ package cdfg_cfg_pkg;
           param_mask: 7'b0000011,
           param_width: 4'd2,
           status_width: 4'd0
+      },
+      '{
+          // [2] cus_varmul -> cdfg_prov_varmul
+          //   Early-terminating shift-add multiply, rd = rs1 * rs2 (low XLEN bits); one bit of rs2
+          //   per engine cycle, ending after its highest set bit. The first CDFG whose latency
+          //   depends on operand data.
+          //   rd      = a * b
+          //   latency = bitlen(b) if b != 0 else 1
+          //   .insn r NMADD, 0x3, 0, rd, rs1, rs2
+          id: 3'd3,
+          instr: 32'b00000_00_00000_00000_0_11_00000_1001111,
+          mask: 32'b11111_11_00000_00000_1_11_00000_1111111,
+          has_alias: 1'b0,
+          alias_instr: 32'b00000_00_00000_00000_0_00_00000_0000000,
+          alias_mask: 32'b00000_00_00000_00000_0_00_00000_0000000,
+          register_read: 3'b011,
+          writeback: 1'b1,
+          param_mask: 7'b0000000,
+          param_width: 4'd0,
+          status_width: 4'd0
       }
   };
 
@@ -124,6 +147,7 @@ package cdfg_cfg_pkg;
     case (id)
       CDFG_ID_DELAY: return "DELAY";
       CDFG_ID_CDFG_DEMO: return "CDFG_DEMO";
+      CDFG_ID_VARMUL: return "VARMUL";
       default: return "UNKNOWN";
     endcase
   endfunction

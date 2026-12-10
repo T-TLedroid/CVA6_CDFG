@@ -334,6 +334,7 @@ def fmt_area(v):
 # Display only (CSV files keep the full flattened names).
 SHORT = [("i_cdfg_engine.i_provider.i_bank.i_cdfg_demo.", "demo."),
          ("i_cdfg_engine.i_provider.i_bank.i_delay.", "delay."),
+         ("i_cdfg_engine.i_provider.i_bank.i_varmul.", "varmul."),
          ("i_cdfg_engine.", "engine."),
          ("i_multiplier.", "")]
 

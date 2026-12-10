@@ -10,12 +10,12 @@
 #   * their event traces (ACCEPT / DISPAT / DONE / RESULT, with cycle numbers and
 #     engine_lat) are identical;
 #   * the provider contract holds on the new engine <-> dispatcher boundary and
-#     on every provider behind the dispatcher (cdfg_prov_delay, cdfg_prov_demo;
-#     bound by the testbench);
+#     on every provider behind the dispatcher (cdfg_prov_delay, cdfg_prov_demo,
+#     cdfg_prov_varmul; bound by the testbench);
 #   * coverage floors prove kills, commits and backpressure hit every job state.
 #
 # With --mutations (about 30 extra seconds; the regression command passes it) it
-# also proves the check has teeth: eleven deliberately broken engines /
+# also proves the check has teeth: twelve deliberately broken engines /
 # dispatchers / providers must each be rejected in the expected way. An expected
 # contract violation may name the checker that must catch it, e.g.
 # "CONTRACT VIOLATION C3 [cdfg_prov_demo]"; without a name any checker will do.
@@ -42,6 +42,7 @@ TBDIR="$REPO/verif/tb/cvxif_cdfg"
 # edits a copy of one of these files, named by its basename.
 RTL=("$REPO/core/cvxif_example/cdfg_prov_delay.sv"
      "$REPO/core/cvxif_example/cdfg_prov_demo.sv"
+     "$REPO/core/cvxif_example/cdfg_prov_varmul.sv"
      "$REPO/core/cvxif_example/cdfg_prov_bank.sv"
      "$REPO/core/cvxif_example/cdfg_dispatch.sv"
      "$REPO/core/cvxif_example/cdfg_engine.sv")
@@ -109,6 +110,10 @@ if [ $MUTATIONS -eq 1 ]; then
   MUTDIR="$OBJDIR.mut"
   rm -rf "$MUTDIR"; mkdir -p "$MUTDIR"
   # name | file | expected verdict | old text | new text
+  # start_route rotates the routing (a job of index k starts provider (k-1) mod
+  # NbCdfg), so each job still reaches exactly one, wrong, provider for any table
+  # size; idx != i (its form up to step 9b) starts two providers at once from
+  # three entries on, which cdfg_dispatch's own check stops first.
   while IFS='|' read -r name file want old new; do
     [ -n "$name" ] || continue
     MUT_RTL=()
@@ -140,9 +145,10 @@ commit_carry|cdfg_engine.sv|EQUIV MISMATCH|rbuf_d.commit_seen = eng_d.commit_see
 operand_swap|cdfg_engine.sv|EQUIV MISMATCH|{q0_q.op_c, q0_q.op_b, q0_q.op_a}|{q0_q.op_c, q0_q.op_a, q0_q.op_b}
 late_done_delay|cdfg_prov_delay.sv|EQUIV MISMATCH|assign stage_done = (cnt_q <= 6'd1);|assign stage_done = (cnt_q == 6'd0);
 late_done_demo|cdfg_prov_demo.sv|EQUIV MISMATCH|assign stage_done = (cnt_q <= 6'd1);|assign stage_done = (cnt_q == 6'd0);
-start_route|cdfg_dispatch.sv|EQUIV MISMATCH|assign p_start[i] = start_ok && (idx_i == cdfg_idx_t'(i));|assign p_start[i] = start_ok && (idx_i != cdfg_idx_t'(i));
+start_route|cdfg_dispatch.sv|EQUIV MISMATCH|assign p_start[i] = start_ok && (idx_i == cdfg_idx_t'(i));|assign p_start[i] = start_ok && (idx_i == cdfg_idx_t'((i + 1) % NbCdfg));
 ack_bcast_delay|cdfg_dispatch.sv|CONTRACT VIOLATION C3 [cdfg_prov_delay]|assign p_ack[i]   = ack_i   && !p_idle[i];|assign p_ack[i]   = ack_i   && (!p_idle[i] || i == CDFG_IDX_DELAY);
 ack_bcast_demo|cdfg_dispatch.sv|CONTRACT VIOLATION C3 [cdfg_prov_demo]|assign p_ack[i]   = ack_i   && !p_idle[i];|assign p_ack[i]   = ack_i   && (!p_idle[i] || i == CDFG_IDX_CDFG_DEMO);
+ack_bcast_varmul|cdfg_dispatch.sv|CONTRACT VIOLATION C3 [cdfg_prov_varmul]|assign p_ack[i]   = ack_i   && !p_idle[i];|assign p_ack[i]   = ack_i   && (!p_idle[i] || i == CDFG_IDX_VARMUL);
 trace_done|cdfg_engine.sv|TRACE MISMATCH|assign trace_done = eng_q.valid && prov_done && !eng_kill && !done_traced_q;|assign trace_done = eng_q.valid && prov_done && !done_traced_q;
 MUTATIONS
 fi

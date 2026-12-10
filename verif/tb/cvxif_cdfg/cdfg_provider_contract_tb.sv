@@ -8,8 +8,9 @@
 //
 // +DUT selects the provider (one build serves all):
 //   ref     verif/tb/cvxif_cdfg/cdfg_prov_ref.sv      (default; template provider)
-//   dispatch core/cvxif_example/cdfg_dispatch.sv     (delay + demo behind the
-//                                                     table-driven dispatcher)
+//   dispatch core/cvxif_example/cdfg_dispatch.sv     (delay, demo and varmul
+//                                                     behind the table-driven
+//                                                     dispatcher)
 //   delay   core/cvxif_example/cdfg_prov_delay.sv     (cus_delay)
 //   demo    core/cvxif_example/cdfg_prov_demo.sv      (cus_cdfg_demo)
 //   varmul  core/cvxif_example/cdfg_prov_varmul.sv    (cus_varmul; latency from b)
@@ -69,11 +70,7 @@ module cdfg_provider_contract_tb;
   logic                 start, abort, ack;
   logic [2:0][XLEN-1:0] operands;
   logic [2:0]           params;
-  cvxif_instr_pkg::opcode_t opcode;   // cdfg_dispatch only, as its table index:
-  cdfg_cfg_pkg::cdfg_idx_t  idx;
-  assign idx = (opcode == cvxif_instr_pkg::DELAY)
-             ? cdfg_cfg_pkg::cdfg_idx_t'(cdfg_cfg_pkg::CDFG_IDX_DELAY)
-             : cdfg_cfg_pkg::cdfg_idx_t'(cdfg_cfg_pkg::CDFG_IDX_CDFG_DEMO);
+  cvxif_instr_pkg::opcode_t opcode;   // cdfg_dispatch only, picks the job kind
   // varmul's latency is bitlen(rs2), and a uniform 32-bit rs2 almost always has
   // 31 or 32 bits. varmul is shown rs2 cut to a bit length uniform over 0..XLEN,
   // taken from rs3 (which varmul ignores), so its shortest (1) and long (>= 16)
@@ -89,6 +86,22 @@ module cdfg_provider_contract_tb;
     else operands_vm[1] = (operands[1] & ({XLEN{1'b1}} >> (XLEN - vm_bits)))
                         | (XLEN'(1) << (vm_bits - 1));
   end
+  // cdfg_dispatch only: the kind of job, and so the table index it starts.
+  // opcode's draw splits delay from the rest; rs3's parity splits the rest
+  // between demo and varmul (parity fixes no single bit of demo's rs3, and is
+  // practically independent of vm_bits). Combinational, for the reason above.
+  // A varmul job is shown operands_vm, as in the varmul run.
+  typedef enum logic [1:0] {K_DELAY, K_DEMO, K_VARMUL} kind_e;
+  kind_e                    kind;
+  cdfg_cfg_pkg::cdfg_idx_t  idx;
+  logic [2:0][XLEN-1:0]     operands_x;
+  assign kind = (opcode == cvxif_instr_pkg::DELAY) ? K_DELAY
+              : (^operands[2])                     ? K_VARMUL
+              :                                      K_DEMO;
+  assign idx  = (kind == K_DELAY) ? cdfg_cfg_pkg::cdfg_idx_t'(cdfg_cfg_pkg::CDFG_IDX_DELAY)
+              : (kind == K_DEMO)  ? cdfg_cfg_pkg::cdfg_idx_t'(cdfg_cfg_pkg::CDFG_IDX_CDFG_DEMO)
+              :                     cdfg_cfg_pkg::cdfg_idx_t'(cdfg_cfg_pkg::CDFG_IDX_VARMUL);
+  assign operands_x = (kind == K_VARMUL) ? operands_vm : operands;
   // ---- provider outputs ----------------------------------------------------
   logic                 idle, done, status;
   logic [XLEN-1:0]      result;
@@ -115,7 +128,7 @@ module cdfg_provider_contract_tb;
   cdfg_dispatch #(.XLEN(XLEN), .PARAM_W(3), .STATUS_W(1)) dut_dispatch (
     .clk_i(clk), .rst_ni(rst_n),
     .start_i(start && is_dispatch), .abort_i(abort && is_dispatch), .ack_i(ack && is_dispatch),
-    .idx_i(idx), .operands_i(operands), .params_i(params),
+    .idx_i(idx), .operands_i(operands_x), .params_i(params),
     .idle_o(x_idle), .done_o(x_done), .result_o(x_result), .status_o(x_status)
   );
 
@@ -155,7 +168,7 @@ module cdfg_provider_contract_tb;
   // cdfg_prov_demo    : CDFG_DEMO.
   // cdfg_prov_varmul  : VARMUL, rs1 * rs2 in max(1, bitlen(rs2)) cycles (the
   //                     table's "bitlen(b) if b != 0 else 1").
-  // cdfg_dispatch     : DELAY or CDFG_DEMO, whichever the table index of the job's
+  // cdfg_dispatch     : DELAY, CDFG_DEMO or VARMUL, whichever the job kind of its
   //                     start cycle selects.
   // Number of significant bits of v (0 for v = 0), as bitlen() in the table.
   function automatic int unsigned bitlen(input logic [XLEN-1:0] v);
@@ -166,10 +179,11 @@ module cdfg_provider_contract_tb;
     logic [5:0]  per;
     int unsigned stage;
     if (is_ref) return int'(operands[0][3:0]) + 1;
-    if (is_varmul) return (operands_vm[1] == '0) ? 1 : bitlen(operands_vm[1]);
+    if (is_varmul || (is_dispatch && kind == K_VARMUL))
+      return (operands_vm[1] == '0) ? 1 : bitlen(operands_vm[1]);
     per   = 6'd1 << params[2:0];
     stage = (per == 6'd0) ? 1 : int'(per);
-    if (is_delay || (is_dispatch && opcode == cvxif_instr_pkg::DELAY)) return stage;
+    if (is_delay || (is_dispatch && kind == K_DELAY)) return stage;
     return 3 * stage;
   endfunction
   // Shortest latency the provider can have: its coverage floor counts jobs there.
@@ -178,8 +192,8 @@ module cdfg_provider_contract_tb;
   endfunction
   function automatic logic [XLEN-1:0] model_result();
     if (is_ref) return params[0] ? (operands[0] + operands[1]) : (operands[0] ^ operands[1]);
-    if (is_varmul) return operands_vm[0] * operands_vm[1];
-    if (is_delay || (is_dispatch && opcode == cvxif_instr_pkg::DELAY)) return operands[0];
+    if (is_varmul || (is_dispatch && kind == K_VARMUL)) return operands_vm[0] * operands_vm[1];
+    if (is_delay || (is_dispatch && kind == K_DELAY)) return operands[0];
     return ((operands[0] * operands[1]) + operands[2]) ^ (operands[0] + operands[2]);
   endfunction
   function automatic logic model_status();

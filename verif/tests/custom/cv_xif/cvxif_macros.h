@@ -82,7 +82,7 @@
     .insn r MADD, 0x2, \lat, \rd, \rs1, \rs2, \rs3
 .endm
 
-# Class-encoded forms of the two CDFG instructions (AutoISA Direct-CI Phase 2,
+# Class-encoded forms of the CDFG instructions (AutoISA Direct-CI Phase 2,
 # config/cdfg/cdfg_table.yaml): one opcode class, NMADD, with the CDFG id in
 # funct3 and the parameters in instr[31:25]. Same operands and results as the
 # legacy macros above, which stay valid (they are the table's legacy aliases).
@@ -100,6 +100,13 @@
 # CUS_CDFG_DEMO_CLS rd, rs1, rs2, rs3, lat -> id 2; lat in funct2 (R4 form).
 .macro  cus_cdfg_demo_cls rd, rs1, rs2, rs3, lat
     .insn r NMADD, 0x2, \lat, \rd, \rs1, \rs2, \rs3
+.endm
+
+# CUS_VARMUL_CLS rd, rs1, rs2 -> id 3, rd = rs1 * rs2 in max(1, bitlen(rs2))
+# engine cycles. No parameters: instr[31:25] must be 0, or it is illegal. Class
+# encoding only (no legacy alias).
+.macro  cus_varmul_cls rd, rs1, rs2
+    .insn r NMADD, 0x3, 0x0, \rd, \rs1, \rs2
 .endm
 
 # CUS_ADD_RS3_RTYPE rs1, rs2, rs3 -> .insn r CUSTOM_3, 0x1, 0x4, rs3, rs1, rs2

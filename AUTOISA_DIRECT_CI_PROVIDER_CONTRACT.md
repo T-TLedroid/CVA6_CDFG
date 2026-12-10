@@ -130,16 +130,27 @@ What the refactor changed and what it preserved:
    (`cdfg_engine_equiv_tb.sv`) both instantiate it on the engine-provider boundary through
    hierarchical references (`dut.prov_start`, ...), so an engine that breaks the contract
    fails as a `CONTRACT VIOLATION` instead of a hang or a silent difference. They also
-   `bind` one to every provider module (`cdfg_prov_delay`, `cdfg_prov_demo`), and so does the
-   contract testbench. The dispatcher in front of the providers can break a provider's
+   `bind` one to every provider module (`cdfg_prov_delay`, `cdfg_prov_demo`,
+   `cdfg_prov_varmul`), and so does the contract testbench. The dispatcher in front of the providers can break a provider's
    contract without anything showing at the engine boundary, for example by acking a
-   provider that is idle; the equivalence mutations `ack_bcast_delay` / `ack_bcast_demo`
-   prove that the bound checker of that provider catches it.
+   provider that is idle; the equivalence mutations `ack_bcast_delay` / `ack_bcast_demo` /
+   `ack_bcast_varmul` prove that the bound checker of that provider catches it.
 2. Drive it with a protocol-legal engine model. `cdfg_provider_contract_tb.sv` does this
-   for every provider in one build (`+DUT=ref`, `+DUT=delay`, `+DUT=demo`, `+DUT=dispatch`): random start / late ack /
+   for every provider in one build (`+DUT=ref`, `+DUT=delay`, `+DUT=demo`, `+DUT=varmul`,
+   `+DUT=dispatch`): random start / late ack /
    abort in every state, scrambled operands, a scoreboard for result and exact latency,
    and a coverage floor. Adding a provider means an instance, an entry in the output mux
-   and its reference model (`model_latency()` / `model_result()` / `model_status()`).
+   and its reference model (`model_latency()` / `model_result()` / `model_status()`), and
+   in the `+DUT=dispatch` run a job kind that starts its table index.
+   - A provider whose latency depends on its operands may need them shaped to reach the
+     coverage floors: varmul sees an rs2 whose bit length is uniform over 0..XLEN. Derive
+     such values combinationally from what the driver already draws (varmul's length comes
+     from rs3, which it ignores; the dispatch run's job kind from `opcode` and rs3's
+     parity). Do not add a `$urandom` to the negedge driver block.
+   - The script builds with Verilator's `-fno-split`. Without it, Verilator split the driver
+     block and ordered its `$urandom` calls differently after unrelated edits (steps 9b and
+     9c), so every run got a new random stream. The statistics lines of the runs a change
+     does not touch should stay identical; compare them before and after.
    This is the only place a provider meets a late `ack_i` or an abort while `done_o` is
    held: the engine always acks in the first done cycle (§5).
 3. Run `bash verif/regress/autoisa_direct_ci_provider_contract.sh`. Besides the

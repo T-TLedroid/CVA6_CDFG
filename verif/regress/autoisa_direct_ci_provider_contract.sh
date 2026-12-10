@@ -8,10 +8,9 @@
 #                   die with "CONTRACT VIOLATION <expected rule>". A mutation that
 #                   is not caught, or caught by the wrong rule, fails the script.
 #   3. real providers : every provider used by the engine (today:
-#                   cdfg_prov_delay, cdfg_prov_demo, and cdfg_dispatch, which
-#                   presents both to the engine as one provider), and
-#                   cdfg_prov_varmul, which is not in the CDFG table yet (Phase-2
-#                   step 9b), under the same random driver, checker and a
+#                   cdfg_prov_delay, cdfg_prov_demo, cdfg_prov_varmul, and
+#                   cdfg_dispatch, which presents all three to the engine as one
+#                   provider) under the same random driver, checker and a
 #                   scoreboard of its result and exact latency -> must PASS. Each
 #                   provider module also carries a bound checker, so the
 #                   dispatcher's routing is checked too.
@@ -33,7 +32,12 @@ TBDIR="$REPO/verif/tb/cvxif_cdfg"
 echo "=== AutoISA Direct-CI provider contract self-test ==="
 echo "[provider_contract] building with $VL"
 rm -rf "$OBJDIR"
-if ! "$VL" --binary --timing -Mdir "$OBJDIR" --top-module cdfg_provider_contract_tb \
+# -fno-split: without it Verilator may split the testbench's negedge driver block
+# into separately ordered pieces, and the order of its $urandom calls then
+# changes with unrelated edits elsewhere in the testbench or the RTL, giving
+# every run a different random stream (seen in Phase-2 steps 9b and 9c). With
+# it, the draws keep the order of the committed statistics.
+if ! "$VL" --binary --timing -fno-split -Mdir "$OBJDIR" --top-module cdfg_provider_contract_tb \
      "$REPO/core/cvxif_example/include/cvxif_instr_pkg.sv" \
      "$REPO/core/cvxif_example/include/cdfg_cfg_pkg.sv" \
      "$TBDIR/cdfg_provider_checker.sv" "$TBDIR/cdfg_prov_ref.sv" \

@@ -21,7 +21,7 @@
 | 8 Regression gate | **Done** (2026-12-10) | Plan in §4.2. `autoisa_direct_ci_phase1_diff.sh` runs the same CV-X-IF tests on the Phase-1 and the Phase-2 RTL, on cv32a60x, cv32a65x and `cv64a6_imafdc_sv39_copro` (the 64-bit default builds no coprocessor; §4.2 correction): 21/21 pairs identical, the class tests pass, the Phase-1 canary fails; 26/26 after the follow-ups (two upstream tests ported). Not part of the one command. Evidence below; the rs3 fault is confirmed (§6 risk 3) |
 | Cleanup after step 8 | **Done** (2026-12-10) | Docs and test tooling, no behaviour change: the orphan `events.csv` / `latency.csv` removed, stage 2 writes to a fixed output directory, the step-8 rs3 note corrected, two engine comments. Evidence below |
 | Decode-path timing (after step 8) | **Done** (2026-12-10) | Report only: the coprocessor's issue path back to the core, `cdfg_decode()` -> `issue_ready`, 0.37 ns (0.22 of the core multiplier) with the 2-entry table; closes the timing README's step-7 item. Evidence below |
-| 9 Variable-latency provider | **In progress** (2026-12-10): 9a, 9b done | §4.3; decisions 12-14 in §7. Evidence below |
+| 9 Variable-latency provider | **In progress** (2026-12-10): 9a, 9b, 9c done | §4.3; decisions 12-14 in §7. Evidence below |
 | 10-15 | Not started | |
 
 **Evidence for step 3** (the refactor is required to change nothing observable):
@@ -371,6 +371,50 @@ the core).
   The core model was not rebuilt (its file list is unchanged), so the warning comparison moves
   to 9c.
 
+**Evidence for step 9c** (varmul in the table and in the core; the first hardware change of
+step 9).
+- `config/cdfg/cdfg_table.yaml`: id 3 `varmul`, operands rs1 `a`, rs2 `b`, no parameters,
+  `reference: "a * b"`, `latency: "bitlen(b) if b != 0 else 1"`, no legacy alias. Generated:
+  `NbCdfg` 3, `CdfgIdxWidth` 2, `CDFG_IDX_VARMUL` 2; instr `0x0000304F`, mask `0xFE00707F`
+  (all of instr[31:25] must be 0), `register_read` 011. `cus_varmul_cls` in `cvxif_macros.h`;
+  the provider in `core/Flist.cva6` and `core/Flist.cva6_gate`.
+- Generator tests: three assumed a two-entry table and are fixed. `test_table_values` lists
+  varmul. `test_generated_file_is_current` corrupted a stale package by replacing
+  `NbCdfg = 2`, which no longer occurs, so the corruption silently did nothing; it now derives
+  the value from the table and asserts that the corruption applied (the bank's too). The
+  negative cases' extra CDFG (`_third`, now `_extra`) had id 3 and now has id 4.
+- Contract testbench: the dispatch run picks a job kind (delay / demo / varmul) from
+  `opcode`'s draw and rs3's parity, combinationally; a varmul job sees the shaped rs2. One-off
+  count over the 200,000 cycles: 8,879 delay, 4,442 demo, 4,511 varmul jobs started (263
+  varmul jobs at latency 1, 2,333 at 16 or more). `cdfg_dispatch: start=17832 ack=9780
+  abort(run/held/idle)=5482/2569/1495 late_ack=6018 latmin=3518 lat16+=2247 hold_max=19`
+  (changed on purpose). The ref / delay / demo lines are identical to the baseline and the
+  varmul line to 9b's (`tools/step9_baseline/contract_stats_varmul_9b.txt`).
+  - Without a further fix they were not: this edit did not touch the driver block, yet
+    Verilator again ordered its draws differently (the 9b symptom, mutation 1 caught by C3).
+    The script now builds with `-fno-split`; with it the 9b and the 9c testbench both draw in
+    the baseline's order. `-fno-reorder` alone did not help; `-O0` keeps source order but
+    gives a different stream.
+- Equivalence: the same trace-line counts (87,046 / 80,653 / 85,463), 12/12 mutations. The new
+  `ack_bcast_varmul` is caught by `C3 [cdfg_prov_varmul]`. `start_route` (`idx_i != i`) started
+  two providers at once with three entries, and `cdfg_dispatch`'s own check stopped the run
+  before any mismatch; it now rotates the routing and is rejected as `EQUIV MISMATCH` again.
+- `cvxif_cdfg_class_illegal.S`: rejected ids 4-7, and varmul's id with parameter bit 25 set
+  (the bit the other CDFGs use for `lat_sel`); still six traps. `SUCCESS` after 2,316 cycles,
+  unchanged, 0 `ACCEPT`.
+- Configuration checks: 358,930 checks on 77,396 instructions, 3 CDFGs, 0 failed (was 343,420
+  on 75,056); `--mutations` 7/7.
+- Timing: 12 pairs, all at most 0.9. `cdfg_prov_varmul` 0.77 / 1.12 / 1.12 ns, 0.45 / 0.43 /
+  0.43 of the multiplier (`b_q` -> `acc_q`); `cdfg_engine` 0.76 / 0.63 / 0.60 (was 0.78 /
+  0.62 / 0.60). Issue path (report only): 0.43 ns in all variants (was 0.37), now from
+  `instr[13]`, funct3[1] in the id field. Details in `pd/cdfg_timing/README.md`.
+- Unit testbench: 332 checks; with the event trace, its 1,173 `[cdfg]` lines are identical to
+  the baseline; only the `$finish` line moved (482 -> 489, the bind).
+- Core: rebuilt with the provider (forced by a touch; the model holds `i_bank.i_varmul`); its
+  warning list is identical to the baseline (136 lines), so the new file adds none. Gate: the
+  one command green; `results/` unchanged; all seven tests keep their cycle and `ACCEPT`
+  counts.
+
 **State of the RTL.** Changed: `core/cvxif_example/cdfg_engine.sv` (lifecycle only since
 step 3; since step 6 the queue holds the table index and parameter field instead of the
 Phase-1 opcode and `lat_sel`, and it imports `cdfg_cfg_pkg` only; since step 7a it also holds
@@ -380,7 +424,7 @@ the CDFG id),
 since 7c a simulation-only check stops the run if `instr_decoder` also claims such an
 instruction, decision 9), `include/cvxif_instr_pkg.sv` (7c: the `DELAY` / `CDFG_DEMO` entries
 are gone, their `opcode_t` values stay), `instr_decoder.sv` (7c: back to the upstream file),
-new `cdfg_prov_delay.sv`, `cdfg_prov_demo.sv`,
+new `cdfg_prov_delay.sv`, `cdfg_prov_demo.sv`, `cdfg_prov_varmul.sv` (step 9),
 `cdfg_dispatch.sv` and the generated `cdfg_prov_bank.sv`, the file lists (which now also
 carry `include/cdfg_cfg_pkg.sv`). `cdfg_prov_legacy.sv` is deleted. Unchanged: all core
 files.
@@ -399,7 +443,7 @@ Side changes so far:
 - Local tool environment (venv, Verilator 5.008, Spike, local Boost): [`AUTOISA_DIRECT_CI_SETUP.md`](./AUTOISA_DIRECT_CI_SETUP.md).
 - `verif/tb/cvxif_cdfg/obj_dir/` (committed Verilator output with another machine's paths) removed from git and git-ignored; `run.sh` builds in `tools/cdfg_tb_obj`.
 - `verif/regress/run_autoisa_direct_ci_all.sh` now has six stages: engine unit testbench, full-core tests + CSV reports, provider contract self-test, CDFG configuration checks, engine equivalence, CDFG timing check.
-- Open-source timing flow, `pd/cdfg_timing/` (2026-12-09): Yosys + the Nangate45 library compare every provider in the table, and the engine with all of them, against the core's one-cycle multiplier. Results, method and limits are in `pd/cdfg_timing/README.md`; tools in `AUTOISA_DIRECT_CI_SETUP.md` §4.7. Stage `[6/6]` (`verif/regress/autoisa_direct_ci_timing.sh`) fails if any of them has a worst register path above 0.9 of the multiplier's, in any of the three synthesis variants. Today's worst is 0.78 (`cdfg_engine`, the demo's multiply). The verdict assumes the chip's synthesis does not retime; see the README's Limits.
+- Open-source timing flow, `pd/cdfg_timing/` (2026-12-09): Yosys + the Nangate45 library compare every provider in the table, and the engine with all of them, against the core's one-cycle multiplier. Results, method and limits are in `pd/cdfg_timing/README.md`; tools in `AUTOISA_DIRECT_CI_SETUP.md` §4.7. Stage `[6/6]` (`verif/regress/autoisa_direct_ci_timing.sh`) fails if any of them has a worst register path above 0.9 of the multiplier's, in any of the three synthesis variants. Today's worst is 0.78 (`cdfg_prov_demo`, its multiply; the engine with three providers is at 0.76). The verdict assumes the chip's synthesis does not retime; see the README's Limits.
 - `cva6_UROP/` (a Python venv committed in `34ccd8293`, with another machine's paths, unused) removed from git; `/.venv/` added to `.gitignore`.
 - `verif/regress/autoisa_direct_ci_phase1_diff.sh` (step 8, 2026-12-10): Phase-1 RTL against the working tree on three targets, every buildable CV-X-IF test; not part of the one command (six core builds, about 12-14 minutes). Rerun it before a change that is meant to keep behaviour, wherever the one command's seven tests on cv32a65x are not enough (another target, the bench tests). Its precondition refuses to run once anything outside `core/cvxif_example/` and the file lists differs from `2d1b07e68`; from then on it needs a `--ref` that differs from the tree only there, or it is retired.
 - Follow-ups to step 8 (2026-12-10):
@@ -426,7 +470,7 @@ Side changes so far:
 Steps 0-1 landed in commits `2d1b07e68` and `9dc08eacb`.
 
 Gates and notes for the next steps:
-1. **Equivalence stays on until step 9 retires the reference** (it was planned "through step 8"; step 8 left it as it was). Step 7 had to keep `autoisa_direct_ci_equiv.sh` green; it compares against `verif/tb/cvxif_cdfg/cdfg_engine_phase1_ref.sv`, a frozen copy of the Phase-1 engine that must not be edited. Its eleven mutations name source lines of the engine, `cdfg_dispatch.sv`, `cdfg_prov_delay.sv` and `cdfg_prov_demo.sv`; when those lines move, move the mutations with them rather than dropping them. An expected contract violation may name the checker that must catch it (`... C3 [cdfg_prov_demo]`). The script builds the RTL from its `RTL=(...)` list: add each new provider file there. The equivalence and unit testbenches convert their Phase-1 stimulus (opcode, `lat_sel`) into `{idx, id, param}` themselves; `param` is `lat_sel` zero-extended and must not be masked, because the equivalence testbench drives `CDFG_DEMO` with `lat_sel` 4-7 and its coverage floors require those jobs. Retire the reference when behaviour is changed on purpose (step 9 adds an instruction; the equivalence testbench only issues the two Phase-1 operations, so it can stay as long as their timing is meant to hold).
+1. **Equivalence stays on until step 9 retires the reference** (it was planned "through step 8"; step 8 left it as it was). Step 7 had to keep `autoisa_direct_ci_equiv.sh` green; it compares against `verif/tb/cvxif_cdfg/cdfg_engine_phase1_ref.sv`, a frozen copy of the Phase-1 engine that must not be edited. Its twelve mutations (eleven until step 9c added `ack_bcast_varmul`) name source lines of the engine, `cdfg_dispatch.sv`, `cdfg_prov_delay.sv` and `cdfg_prov_demo.sv`; when those lines move, move the mutations with them rather than dropping them. A mutation must also stay valid as the table grows: `start_route` was `idx_i != i`, which from three entries on starts two providers at once and is stopped by `cdfg_dispatch`'s own check; since 9c it rotates the routing. An expected contract violation may name the checker that must catch it (`... C3 [cdfg_prov_demo]`). The script builds the RTL from its `RTL=(...)` list: add each new provider file there. The equivalence and unit testbenches convert their Phase-1 stimulus (opcode, `lat_sel`) into `{idx, id, param}` themselves; `param` is `lat_sel` zero-extended and must not be masked, because the equivalence testbench drives `CDFG_DEMO` with `lat_sel` 4-7 and its coverage floors require those jobs. Retire the reference when behaviour is changed on purpose (step 9 adds an instruction; the equivalence testbench only issues the two Phase-1 operations, so it can stay as long as their timing is meant to hold).
 2. **Every new provider** (done this way for `delay` and `demo` in steps 4/5) needs a table entry in `config/cdfg/cdfg_table.yaml` (the generator then instantiates it in `cdfg_prov_bank.sv` and checks that `core/cvxif_example/<provider>.sv` declares it), its file in `core/Flist.cva6`, `core/Flist.cva6_gate`, `Flist.cdfg` and the equivalence and contract scripts, and an entry in `cdfg_provider_contract_tb.sv` (instance, output mux, reference model, `min_latency()`, `legal_run` in the script). It gets a `cdfg_provider_checker` bound to it in `cdfg_tb.sv`, `cdfg_engine_equiv_tb.sv` and `cdfg_provider_contract_tb.sv` (Verilator 5.008 supports `bind`). Both current providers keep a 3-bit `lat_sel` and the 6-bit counter: the equivalence testbench drives `lat_sel` 0-7 for both operations, and the frozen Phase-1 engine handles all eight (decision 5).
 3. **Step 7 (§4.1):** the coprocessor's simulation-only cross-check (`cdfg_decode()` against the Phase-1 decoder, `cvxif_example_coprocessor.sv`) was widened in 7b, while both decoders still ran, and removed in 7c together with `latency_sel` and the `DELAY` / `CDFG_DEMO` decode entries. The permanent check of decision 9 replaced it (`CDFG DECODE CLAIMED TWICE`). Write any new run-time check as `if`/`$fatal`: the core is built without `--assert`, and Verilator reads a comment line that starts with the word "verilator" as a directive (one did, and broke the core build).
 4. **Step 7:** `ACCEPT` already prints `cdfg_cfg_pkg::cdfg_name(id)` (step 6), so moving to class-encoded instructions does not change the trace format; the names are generated to equal the Phase-1 opcode names (`DELAY`, `CDFG_DEMO`). Confirmed in 7d: `class_events.csv` uses the same names; the trace does not show which encoding an instruction used.

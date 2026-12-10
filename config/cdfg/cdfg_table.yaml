@@ -118,3 +118,19 @@ cdfgs:
       # cus_cdfg_demo rd, rs1, rs2, rs3, lat : MADD, funct3=010, funct2 = lat_sel
       instr: "00000_00_00000_00000_0_10_00000_1000011"
       mask:  "00000_00_00000_00000_1_11_00000_1111111"
+
+  - id: 3
+    name: varmul
+    mnemonic: cus_varmul
+    provider: cdfg_prov_varmul
+    description: >-
+      Early-terminating shift-add multiply, rd = rs1 * rs2 (low XLEN bits); one
+      bit of rs2 per engine cycle, ending after its highest set bit. The first
+      CDFG whose latency depends on operand data.
+    operands:
+      - {reg: rs1, name: a}
+      - {reg: rs2, name: b}
+    params: []
+    result: {writeback: true, status_width: 0}
+    reference: "a * b"
+    latency: "bitlen(b) if b != 0 else 1"

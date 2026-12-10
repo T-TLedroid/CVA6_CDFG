@@ -14,6 +14,7 @@
 //   idx  id  name        provider
 //   0    1   delay       cdfg_prov_delay
 //   1    2   cdfg_demo   cdfg_prov_demo
+//   2    3   varmul      cdfg_prov_varmul
 
 module cdfg_prov_bank #(
   parameter int unsigned XLEN     = 32,
@@ -70,6 +71,25 @@ module cdfg_prov_bank #(
       .done_o    (done_o[1]),
       .result_o  (result_o[1]),
       .status_o  (status_o[1])
+  );
+
+  // [2] varmul (id 3, cus_varmul)
+  cdfg_prov_varmul #(
+      .XLEN    (XLEN),
+      .PARAM_W (PARAM_W),
+      .STATUS_W(STATUS_W)
+  ) i_varmul (
+      .clk_i     (clk_i),
+      .rst_ni    (rst_ni),
+      .start_i   (start_i[2]),
+      .abort_i   (abort_i[2]),
+      .ack_i     (ack_i[2]),
+      .operands_i(operands_i),
+      .params_i  (params_i),
+      .idle_o    (idle_o[2]),
+      .done_o    (done_o[2]),
+      .result_o  (result_o[2]),
+      .status_o  (status_o[2])
   );
 
 endmodule

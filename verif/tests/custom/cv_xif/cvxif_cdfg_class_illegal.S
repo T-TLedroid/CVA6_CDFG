@@ -14,7 +14,10 @@
 # 7d; plan §7.1, decision 7). The coprocessor does not accept them, so the core
 # raises an illegal-instruction exception.
 #
-#   cases 1-5  ids 3-7 (the table configures ids 1 and 2; id 0 is reserved)
+#   cases 1-4  ids 4-7 (the table configures ids 1-3; id 0 is reserved)
+#   case 5     cus_varmul's id (3) with parameter bit 25 set; varmul declares no
+#              parameters, so all of instr[31:25] must be 0. Bit 25 is the bit
+#              the other CDFGs use for lat_sel.
 #   case 6     cus_delay's id with a parameter bit it does not declare (bit 28)
 #   case 7     positive control: id 0 is still the ALU's NMADD example
 #              (cus_add_rs3_nmadd, rd = ~(rs1 + rs2 + rs3)) and does not trap.
@@ -82,12 +85,15 @@ handle_trap:
   .globl main
 main:
 
-    # --- Cases 1-5: ids the table does not configure ---
-    REJECT 1, 0x3, 0x0
-    REJECT 2, 0x4, 0x0
-    REJECT 3, 0x5, 0x0
-    REJECT 4, 0x6, 0x0
-    REJECT 5, 0x7, 0x0
+    # --- Cases 1-4: ids the table does not configure ---
+    REJECT 1, 0x4, 0x0
+    REJECT 2, 0x5, 0x0
+    REJECT 3, 0x6, 0x0
+    REJECT 4, 0x7, 0x0
+
+    # --- Case 5: cus_varmul's id (3) with parameter bit 25 set; varmul
+    #     declares no parameters ---
+    REJECT 5, 0x3, 0x1
 
     # --- Case 6: cus_delay's id (1) with parameter bit 28 set; delay declares
     #     only bits 27:25 (lat_sel) ---
