@@ -17,7 +17,7 @@
 | 4 Provider `delay` | **Done** (2026-12-04) | `cdfg_prov_delay.sv`, wrapped by `cdfg_prov_legacy.sv`. Evidence below |
 | 5 Provider `cdfg_demo` | **Done** (2026-12-04) | `cdfg_prov_demo.sv`; `cdfg_prov_legacy.sv` now only selects between the two providers. Evidence below |
 | 6 Dispatcher | **Done** (2026-12-09) | `cdfg_dispatch.sv` + generated `cdfg_prov_bank.sv`; the engine carries `{idx, param}` from `cdfg_decode()`. Evidence below |
-| 7 Decoder generalization | **Next** (planned 2026-12-09) | Plan in §4.1: four gated sub-steps 7a-7d. Decisions 7-11 in §7; decision 6 amended (the queue stores the CDFG id) |
+| 7 Decoder generalization | **In progress** (planned 2026-12-09) | Plan in §4.1: four gated sub-steps 7a-7d. Decisions 7-11 in §7; decision 6 amended (the queue stores the CDFG id). 7a done (2026-12-09); evidence below |
 | 8-15 | Not started | |
 
 **Evidence for step 3** (the refactor is required to change nothing observable):
@@ -82,9 +82,25 @@ before the first edit.
 - Full core: 5/5 tests `SUCCESS`, all 7 CSVs byte-identical, 332 unit checks; the core
   build's warning list is identical to the one before step 6.
 
+**Evidence for step 7a** (the engine stores the CDFG id; required to change nothing
+observable). Baselines were captured before the edit, in `tools/step7_baseline/`.
+- Engine unit testbench: complete output, all 1,175 lines including the event trace,
+  byte-identical to the baseline (and so to step 6c).
+- Equivalence against the frozen Phase-1 engine: 3 seeds x 300,000 cycles, outputs and traces
+  identical, same trace-line counts (87,046 / 80,653 / 85,463); 11/11 mutations rejected as
+  before.
+- Contract self-test: every statistics line identical.
+- Timing: flop count (531), worst register path and every ratio to the multiplier unchanged
+  in all three variants, so synthesis removes the field nothing reads. The engine's area
+  moved by at most 0.3% and its whole-design delay by at most 1.7%: Yosys/ABC heuristics
+  respond to the slightly different input netlist. The providers' rows are identical.
+- Full core: 5/5 tests `SUCCESS`, all 7 CSVs byte-identical, 332 unit checks; the core was
+  rebuilt and its warning list (136 lines) is identical to step 6c's.
+
 **State of the RTL.** Changed: `core/cvxif_example/cdfg_engine.sv` (lifecycle only since
 step 3; since step 6 the queue holds the table index and parameter field instead of the
-Phase-1 opcode and `lat_sel`, and it imports `cdfg_cfg_pkg` only),
+Phase-1 opcode and `lat_sel`, and it imports `cdfg_cfg_pkg` only; since step 7a it also holds
+the CDFG id),
 `core/cvxif_example/cvxif_example_coprocessor.sv` (calls `cdfg_decode()` for the engine,
 plus the simulation-only cross-check), new `cdfg_prov_delay.sv`, `cdfg_prov_demo.sv`,
 `cdfg_dispatch.sv` and the generated `cdfg_prov_bank.sv`, the file lists (which now also
@@ -99,7 +115,8 @@ state until step 10 prints it in `DISPAT` / `DONE` / `RESULT`, and nothing print
 before then either. The queue entry carries the table index `cdfg_idx` and the parameter field
 `cdfg_param`, which the engine passes to the dispatcher untouched. **Decided 2026-12-09:** the
 id goes into the queue entry after all, as decision 6 says (step 7a), so this deviation ends
-there for `cdfg_id`. `job_seq` stays deferred to step 10.
+there for `cdfg_id`. `job_seq` stays deferred to step 10. *Done in step 7a:* the queue entry
+holds `cdfg_id`; no logic reads it yet.
 
 Side changes so far:
 - Local tool environment (venv, Verilator 5.008, Spike, local Boost): [`AUTOISA_DIRECT_CI_SETUP.md`](./AUTOISA_DIRECT_CI_SETUP.md).
@@ -362,7 +379,7 @@ The existing demo is a fixed 3-stage mul/add/xor graph. The new CDFG should diff
 | 3 | Config source | **YAML + generator** | `config/cdfg/cdfg_table.yaml` is the source of truth from the start; `util/gen_cdfg_cfg.py` emits `cdfg_cfg_pkg.sv`, decode table, assembler macros, C reference-model stubs and TB vector table. The generator is split: v0 (SV package) in step 2, v1 (macros, C stubs, TB vectors) in step 13. |
 | 4 | First new provider | **Variable-latency provider first** | It drives the contract design: the provider interface, abort semantics and `ack` handshake are defined against it, not retrofitted. Keep it to <=2 operands (rs1, rs2) so it does not depend on the known core rs3-forwarding bug; the rs3 fix stays out of Phase 2 scope. |
 | 5 | `cus_delay` `lat_sel` 5-7 (decided 2026-12-04) | **Keep the hardware; make the table describe it** | The decoder accepts all eight values. The stage counter is 6 bits wide, so `1 << 6` and `1 << 7` truncate to 0 and those jobs finish in one cycle; 5 takes 32. The table said `1 << lat_sel` and listed only 0-4, so nothing compared it with the hardware there. Now `values: [0..7]`, `latency: "1 << lat_sel if lat_sel <= 5 else 1"` (the generator accepts `x if a <cmp> b else y`), and `cvxif_delay.S` measures 5/6/7 on the real core (32/1/1). Rejected: decoding only 0-4 (changes Phase-1 behaviour and needs range checks in the decoder) and widening the counter (changes timing that the equivalence check compares, and requires retiring the frozen Phase-1 engine). Providers `cdfg_prov_delay` / `cdfg_prov_demo` (steps 4/5) keep the 6-bit counter. |
-| 6 | How the dispatcher picks a provider (decided 2026-12-04, implemented 2026-12-09 as step 6b) | **The coprocessor decodes with `cdfg_decode()`; the engine carries `{idx, id, param}`** | Done at the start of step 6, as its own gated sub-step. As built in step 6, `id` was an engine port read only by the `ACCEPT` trace and not stored in the queue entry (§0, deviation); decided 2026-12-09 to store it as written here, in step 7a. The coprocessor calls `cdfg_cfg_pkg::cdfg_decode(instr)`, and the engine's queue entry holds `idx` (selects the provider), `id` (trace) and `param` instead of the Phase-1 `opcode` and `lat_sel`. The Phase-1 decoder still decides accept, writeback and `register_read` until step 7. That is safe because the consistency check already proves the two agree for every instruction the engine can receive: K4 (CDFG opcode ⇔ alias hit) and K5 (same name, `latency_sel == param`). From then on the `ACCEPT` trace prints `cdfg_name(id)`. The frozen Phase-1 engine still takes `opcode_i`, so the equivalence testbench converts each stimulus into both port forms. Rejected: a temporary opcode-to-index table in the engine, which step 7 would delete again. |
+| 6 | How the dispatcher picks a provider (decided 2026-12-04, implemented 2026-12-09 as step 6b) | **The coprocessor decodes with `cdfg_decode()`; the engine carries `{idx, id, param}`** | Done at the start of step 6, as its own gated sub-step. As built in step 6, `id` was an engine port read only by the `ACCEPT` trace and not stored in the queue entry (§0, deviation); decided 2026-12-09 to store it as written here, and done in step 7a. The coprocessor calls `cdfg_cfg_pkg::cdfg_decode(instr)`, and the engine's queue entry holds `idx` (selects the provider), `id` (trace) and `param` instead of the Phase-1 `opcode` and `lat_sel`. The Phase-1 decoder still decides accept, writeback and `register_read` until step 7. That is safe because the consistency check already proves the two agree for every instruction the engine can receive: K4 (CDFG opcode ⇔ alias hit) and K5 (same name, `latency_sel == param`). From then on the `ACCEPT` trace prints `cdfg_name(id)`. The frozen Phase-1 engine still takes `opcode_i`, so the equivalence testbench converts each stimulus into both port forms. Rejected: a temporary opcode-to-index table in the engine, which step 7 would delete again. |
 | 7 | Where CDFG instructions are decoded (decided 2026-12-09, step 7) | **`cdfg_decode()` decides; a CDFG issue path in the coprocessor answers from `CdfgCfg`; `instr_decoder` knows no CDFG** | On a hit, the coprocessor's own path produces the whole issue response (accept = 1; `writeback` and `register_read` from the table; `x_issue_resp_t` has only these three fields), `issue_ready` (rs_valid of every register read, rs3 only with `NrRgprPorts == 3`, and a free queue entry), the operands masked by `register_read`, and the job identity (hartid and transaction id from `issue_req`, `rd = instr[11:7]`). Otherwise `instr_decoder` answers as before; the ALU's wiring is unchanged. `CoproInstr` loses its `DELAY` / `CDFG_DEMO` entries and `instr_decoder` its `latency_sel` output; `opcode_t` keeps both values for the frozen engine and the testbenches. An id the table does not configure, or a nonzero bit outside a CDFG's `param_mask`, misses both decoders, and the core raises an illegal-instruction exception. Cost: the path repeats about 20 lines of `instr_decoder` logic. Supersedes the first draft of step 7 and decision 1's single `opcode_t` value and decode entry. Rejected: generated `CoproInstr` entries (one `opcode_t` value per CDFG with 2 of 16 values free against 7 ids, so the enum would widen, which touches the ALU and the frozen engine's port; and every CDFG described twice); an external-hit input on `instr_decoder` (the same logic inside the upstream module). |
 | 8 | Keeping the proof that the Phase-1 aliases decode as before once their `CoproInstr` entries are gone (decided 2026-12-09) | **A frozen reference file, never edited: `verif/tb/cvxif_cdfg/cdfg_phase1_decode_ref_pkg.sv`** | It holds the 13 Phase-1 `CoproInstr` entries and the Phase-1 `latency_sel` rule as a function, frozen like `cdfg_engine_phase1_ref.sv`. `cdfg_cfg_check_tb.sv` checks K1, K2, K4 and K5 against it (the real `instr_decoder` instantiated with the frozen entries), K3 and K6 against the live `CoproInstr` (no class or alias encoding overlaps a live entry; the live decoder accepts nothing `cdfg_decode()` matches), and K7 and K8 as before. The seven package mutations must still be caught by the same rules. Rejected: a copy inside the testbench; dropping the rules. |
 | 9 | Run-time check in the real core after step 7 (decided 2026-12-09) | **A permanent, simulation-only `if`/`$fatal`: the two decoders never claim the same instruction** | Replaces the step-6 cross-check, which compares against a decoder that no longer decodes CDFGs. It fires if `cdfg_decode()` hits and `instr_decoder` accepts in the same cycle. Its static counterpart is K6. |

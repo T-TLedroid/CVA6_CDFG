@@ -113,7 +113,8 @@ queue head ──start (operands, param, idx)──► dispatcher ──► prov
 Since Phase 2 step 6 a job carries its CDFG table entry, not a Phase-1 opcode: the
 coprocessor decodes the instruction with `cdfg_cfg_pkg::cdfg_decode()` and the queue holds
 the table index `idx` (selects the provider) and the parameter field `param` (for these two
-CDFGs, `lat_sel`); the CDFG id goes to the `ACCEPT` trace. The engine's provider is
+CDFGs, `lat_sel`); the CDFG id names the job in the `ACCEPT` trace and, since step 7a, is
+kept in the queue entry too, for the later trace events of plan step 10. The engine's provider is
 `cdfg_dispatch.sv`: it starts the provider at `idx` and routes `ack`/`abort` to the one
 holding the job. The providers, one per table entry, are instantiated by the generated
 `cdfg_prov_bank.sv`: `cdfg_prov_delay.sv` and `cdfg_prov_demo.sv` (Phase 2 steps 3-5 moved

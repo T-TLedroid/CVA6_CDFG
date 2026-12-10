@@ -39,7 +39,8 @@
 // into cdfg_cfg_pkg), not by a Phase-1 opcode: the coprocessor decodes the
 // instruction with cdfg_cfg_pkg::cdfg_decode() and hands over
 //   cdfg_idx   -- position in CdfgCfg; selects the provider
-//   cdfg_id    -- stable CDFG id; names the job in the ACCEPT trace
+//   cdfg_id    -- stable CDFG id; names the job in the ACCEPT trace and is
+//                 stored with the job for the later trace events (plan step 10)
 //   cdfg_param -- the instruction's parameter field, already masked by the
 //                 decoder; passed to the provider untouched.
 // The provider seen by the engine is cdfg_dispatch: it starts the provider of
@@ -69,7 +70,7 @@ module cdfg_engine
   // CDFG instruction this cycle. Captured into the request queue.
   input  logic             issue_valid_i,
   input  cdfg_idx_t        cdfg_idx_i,     // from cdfg_decode(): selects the provider
-  input  cdfg_id_t         cdfg_id_i,      // from cdfg_decode(): ACCEPT trace name
+  input  cdfg_id_t         cdfg_id_i,      // from cdfg_decode(): trace name, kept with the job
   input  cdfg_param_t      cdfg_param_i,   // from cdfg_decode(): to the provider
   input  hartid_t          hartid_i,
   input  id_t              id_i,
@@ -115,6 +116,7 @@ module cdfg_engine
     logic             killed;       // a kill has been received for this {hartid,id}
     logic             commit_seen;  // a (non-kill) commit has been received
     cdfg_idx_t        cdfg_idx;     // provider of the job
+    cdfg_id_t         cdfg_id;      // stable CDFG id (read by no logic yet; plan step 10)
     cdfg_param_t      cdfg_param;   // its parameter field
     hartid_t          hartid;
     id_t              id;
@@ -336,6 +338,7 @@ module cdfg_engine
       nj.commit_seen = commit_valid_i && !commit_i.commit_kill &&
                        (commit_i.hartid == hartid_i) && (commit_i.id == id_i);
       nj.cdfg_idx    = cdfg_idx_i;
+      nj.cdfg_id     = cdfg_id_i;
       nj.cdfg_param  = cdfg_param_i;
       nj.hartid      = hartid_i;
       nj.id          = id_i;
