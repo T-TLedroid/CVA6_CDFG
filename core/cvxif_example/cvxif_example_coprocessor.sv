@@ -76,29 +76,54 @@ module cvxif_example_coprocessor
   logic            cdfg_we;
 
   // The offloaded instruction decoded against the CDFG table
-  // (config/cdfg/cdfg_table.yaml -> cdfg_cfg_pkg). The engine takes the job's
-  // provider (idx), name (id) and parameter field (param) from here, not from
-  // the Phase-1 opcode (Phase-2 plan, decision 6). Until step 7 the Phase-1
-  // decoder still decides accept, writeback, register_read and is_cdfg_op; the
-  // configuration checks (rules K4/K5) show the two agree on every CDFG
-  // instruction, and the simulation check below re-checks it on every job.
+  // (config/cdfg/cdfg_table.yaml -> cdfg_cfg_pkg). A hit is a CDFG instruction:
+  // the coprocessor answers it from the table entry, not from instr_decoder
+  // (Phase-2 plan, decision 7), and the engine takes the job's provider (idx),
+  // name (id) and parameter field (param) from here (decision 6). Until step 7c
+  // instr_decoder still decodes the Phase-1 aliases as well; the simulation
+  // check further down compares the two answers on every alias issue cycle.
   cdfg_cfg_pkg::cdfg_dec_t cdfg_dec;
   assign cdfg_dec = cdfg_cfg_pkg::cdfg_decode(issue_req.instr);
+
+  // CDFG issue path: the same rules instr_decoder applies to its own entries,
+  // with accept / writeback / register_read taken from the table. The job's
+  // identity comes straight from the request (hartid, transaction id,
+  // rd = instr[11:7]); the operands are the registers it reads, others zero.
+  x_issue_resp_t cdfg_issue_resp;
+  logic          cdfg_rs_ready;   // every register the CDFG reads is valid
+  registers_t    cdfg_registers;
+  always_comb begin
+    cdfg_issue_resp = '0;
+    cdfg_rs_ready   = 1'b0;
+    cdfg_registers  = '0;
+    if (issue_valid && cdfg_dec.hit) begin
+      cdfg_issue_resp.accept        = 1'b1;
+      cdfg_issue_resp.writeback     = cdfg_cfg_pkg::CdfgCfg[cdfg_dec.idx].writeback;
+      cdfg_issue_resp.register_read = cdfg_cfg_pkg::CdfgCfg[cdfg_dec.idx].register_read;
+      cdfg_rs_ready =
+          (~cdfg_issue_resp.register_read[0] || register.rs_valid[0]) &&
+          (~cdfg_issue_resp.register_read[1] || register.rs_valid[1]) &&
+          (NrRgprPorts == 3 ? (~cdfg_issue_resp.register_read[2] || register.rs_valid[2]) : 1'b1);
+      for (int unsigned j = 0; j < NrRgprPorts; j++) begin
+        cdfg_registers[j] = cdfg_issue_resp.register_read[j] ? register.rs[j] : '0;
+      end
+    end
+  end
 
   // Issue and Register interface
   // Mandatory when X_ISSUE_REGISTER_SPLIT = 0
   assign cvxif_resp_o.compressed_ready = compressed_ready;
   assign cvxif_resp_o.compressed_resp  = compressed_resp;
-  // Issue acceptance is decoupled by opcode:
-  //  - CDFG ops (cus_delay / cus_cdfg_demo) are accepted only when the request
-  //    queue has a free entry (issue_ready = queue_has_free, NOT !engine_busy).
+  // Issue acceptance is decoupled by instruction kind:
+  //  - CDFG instructions (cdfg_decode() hit) are accepted only when their
+  //    registers are valid and the request queue has a free entry
+  //    (queue_has_free, NOT !engine_busy).
   //  - the 1-cycle combinational ops keep the existing path, gated by the ALU
   //    busy flag (MAC accumulate stage).
-  assign is_cdfg_op                    = (opcode == cvxif_instr_pkg::DELAY) ||
-                                         (opcode == cvxif_instr_pkg::CDFG_DEMO);
-  assign cvxif_resp_o.issue_ready      = is_cdfg_op ? (issue_ready && cdfg_queue_free)
+  assign is_cdfg_op                    = issue_valid && cdfg_dec.hit;
+  assign cvxif_resp_o.issue_ready      = is_cdfg_op ? (cdfg_rs_ready && cdfg_queue_free)
                                                     : (issue_ready && ~alu_busy);
-  assign cvxif_resp_o.issue_resp       = issue_resp;
+  assign cvxif_resp_o.issue_resp       = is_cdfg_op ? cdfg_issue_resp : issue_resp;
   assign cvxif_resp_o.register_ready   = cvxif_resp_o.issue_ready;
 
   assign compressed_req                = cvxif_req_i.compressed_req;
@@ -178,24 +203,37 @@ module cvxif_example_coprocessor
   );
 
   // A CDFG job is captured into the request queue on the cycle the host's
-  // issue/register handshake succeeds for a delay/cdfg opcode.
-  assign cdfg_push = issue_valid && is_cdfg_op && issue_ready && cdfg_queue_free;
+  // issue/register handshake succeeds for a CDFG instruction.
+  assign cdfg_push = is_cdfg_op && cdfg_rs_ready && cdfg_queue_free;
 
 `ifndef SYNTHESIS
-  // Simulation-only cross-check of the two decoders, until step 7 leaves
-  // cdfg_decode() as the only one: every job pushed into the engine must be a
-  // table hit through a Phase-1 alias, with the Phase-1 decoder's operation name
-  // and latency field. Written as if/$fatal, not as an assertion: the core is
-  // built without assertions enabled (no --assert on the Verilator command).
+  // Simulation-only cross-check of the two decoders, until step 7c leaves
+  // cdfg_decode() as the only one. On every issue cycle, instr_decoder selects
+  // DELAY / CDFG_DEMO exactly when cdfg_decode() hits through a Phase-1 alias,
+  // and then both give the same answer: issue response, register-valid gating
+  // (cdfg_rs_ready, before the queue-free term that instr_decoder never sees),
+  // operands, job identity, operation name and latency field. Checked every
+  // issue cycle, not only on push, because the answer matters while the
+  // registers are not yet valid. Written as if/$fatal, not as an assertion: the
+  // core is built without assertions enabled (no --assert on the Verilator
+  // command).
+  logic phase1_cdfg;
+  assign phase1_cdfg = (opcode == cvxif_instr_pkg::DELAY) ||
+                       (opcode == cvxif_instr_pkg::CDFG_DEMO);
   always_ff @(posedge clk_i) begin
-    if (rst_ni && cdfg_push &&
-        (!cdfg_dec.hit || !cdfg_dec.is_alias ||
-         (cdfg_cfg_pkg::CdfgCfg[cdfg_dec.idx].id != cdfg_dec.id) ||
-         (opcode.name() != cdfg_cfg_pkg::cdfg_name(cdfg_dec.id)) ||
-         (cdfg_dec.param != cdfg_cfg_pkg::cdfg_param_t'(latency_sel))))
-      $fatal(1, "CDFG DECODE MISMATCH instr=%08h opcode=%s lat_sel=%0d | cdfg_decode hit=%0b alias=%0b idx=%0d id=%0d param=%0d",
-             issue_req.instr, opcode.name(), latency_sel, cdfg_dec.hit,
-             cdfg_dec.is_alias, cdfg_dec.idx, cdfg_dec.id, cdfg_dec.param);
+    if (rst_ni && issue_valid &&
+        ((phase1_cdfg != (cdfg_dec.hit && cdfg_dec.is_alias)) ||
+         (phase1_cdfg &&
+          ((issue_resp != cdfg_issue_resp) || (issue_ready != cdfg_rs_ready) ||
+           (registers != cdfg_registers) || (issue_hartid != issue_req.hartid) ||
+           (issue_id != issue_req.id) || (issue_rd != issue_req.instr[11:7]) ||
+           (cdfg_cfg_pkg::CdfgCfg[cdfg_dec.idx].id != cdfg_dec.id) ||
+           (opcode.name() != cdfg_cfg_pkg::cdfg_name(cdfg_dec.id)) ||
+           (cdfg_dec.param != cdfg_cfg_pkg::cdfg_param_t'(latency_sel))))))
+      $fatal(1, "CDFG DECODE MISMATCH instr=%08h opcode=%s lat_sel=%0d resp=%0h ready=%0b | cdfg_decode hit=%0b alias=%0b idx=%0d id=%0d param=%0d resp=%0h ready=%0b | regs_equal=%0b",
+             issue_req.instr, opcode.name(), latency_sel, issue_resp, issue_ready,
+             cdfg_dec.hit, cdfg_dec.is_alias, cdfg_dec.idx, cdfg_dec.id, cdfg_dec.param,
+             cdfg_issue_resp, cdfg_rs_ready, registers == cdfg_registers);
   end
 `endif
 
@@ -213,10 +251,10 @@ module cvxif_example_coprocessor
       .cdfg_idx_i     (cdfg_dec.idx),
       .cdfg_id_i      (cdfg_dec.id),
       .cdfg_param_i   (cdfg_dec.param),
-      .hartid_i       (issue_hartid),
-      .id_i           (issue_id),
-      .rd_i           (issue_rd),
-      .registers_i    (registers),
+      .hartid_i       (issue_req.hartid),
+      .id_i           (issue_req.id),
+      .rd_i           (issue_req.instr[11:7]),
+      .registers_i    (cdfg_registers),
       .commit_valid_i (cvxif_req_i.commit_valid),
       .commit_i       (cvxif_req_i.commit),
       // The CDFG result is consumed only when it is granted the (shared) result

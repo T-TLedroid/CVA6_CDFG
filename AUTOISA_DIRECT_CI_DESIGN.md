@@ -158,10 +158,17 @@ results as soon as compute completes.
 
 ## 5. Coprocessor integration (`cvxif_example_coprocessor.sv`)
 
-- **Issue routing**: `is_cdfg_op = (opcode==DELAY)||(opcode==CDFG_DEMO)`.
-  `issue_ready = is_cdfg_op ? (dec_ready && queue_free) : (dec_ready && ~alu_busy)`.
+- **Issue routing**: `is_cdfg_op = issue_valid && cdfg_decode(instr).hit`.
+  `issue_ready = is_cdfg_op ? (cdfg_rs_ready && queue_free) : (dec_ready && ~alu_busy)`.
   `copro_alu` is inert for the new opcodes (its `case` hits `default`, `valid=0`).
-- **Accept pulse**: `cdfg_push = issue_valid && is_cdfg_op && issue_ready && queue_free`.
+- **CDFG issue path** (Phase 2 step 7b, plan decision 7): on a table hit the coprocessor
+  answers the request itself, from the table entry: accept, `writeback` and
+  `register_read`; `cdfg_rs_ready` waits for every register the CDFG reads (rs3 only with
+  `NrRgprPorts == 3`); the engine gets those registers (others zero), and the job identity
+  straight from the request (hartid, transaction id, `rd = instr[11:7]`). Until step 7c
+  `instr_decoder` still decodes the Phase-1 aliases beside it, and a simulation-only check
+  compares the two answers on every alias issue cycle.
+- **Accept pulse**: `cdfg_push = is_cdfg_op && cdfg_rs_ready && queue_free`.
 - **Result arbitration**: the ALU result is a single-cycle pulse with no buffer,
   so it takes priority; the CDFG result (buffered) is granted on any ALU-idle
   cycle. `cdfg_grant = cdfg_result_valid && !alu_valid`; the engine's
@@ -223,7 +230,7 @@ only exercisable at module level — the remaining testbench work.
 **Modified**
 - `core/cvxif_example/include/cvxif_instr_pkg.sv` — `DELAY`/`CDFG_DEMO` opcodes + entries.
 - `core/cvxif_example/instr_decoder.sv` — emits `latency_sel_o`.
-- `core/cvxif_example/cvxif_example_coprocessor.sv` — engine instance, issue routing, result arbiter, commit/backpressure wiring; since Phase 2 step 6 also `cdfg_decode()` of the instruction for the engine, with a simulation-only cross-check against the Phase-1 decoder.
+- `core/cvxif_example/cvxif_example_coprocessor.sv` — engine instance, issue routing, result arbiter, commit/backpressure wiring; since Phase 2 step 6 also `cdfg_decode()` of the instruction for the engine, and since step 7b the CDFG issue path that answers CDFG instructions from the table, with a simulation-only cross-check against the Phase-1 decoder.
 - `core/include/issue_stage.sv`, `core/issue_read_operands.sv`, `core/include/build_config_pkg.sv` — rs3 forwarding fixes.
 - `core/Flist.cva6`, `core/Flist.cva6_gate` — added `include/cdfg_cfg_pkg.sv`, `cdfg_engine.sv`, `cdfg_prov_delay.sv`, `cdfg_prov_demo.sv`, `cdfg_prov_bank.sv` and `cdfg_dispatch.sv`.
 - `verif/tests/custom/cv_xif/cvxif_macros.h` — `cus_delay` / `cus_cdfg_demo` macros.

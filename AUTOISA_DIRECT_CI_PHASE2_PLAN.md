@@ -17,7 +17,7 @@
 | 4 Provider `delay` | **Done** (2026-12-04) | `cdfg_prov_delay.sv`, wrapped by `cdfg_prov_legacy.sv`. Evidence below |
 | 5 Provider `cdfg_demo` | **Done** (2026-12-04) | `cdfg_prov_demo.sv`; `cdfg_prov_legacy.sv` now only selects between the two providers. Evidence below |
 | 6 Dispatcher | **Done** (2026-12-09) | `cdfg_dispatch.sv` + generated `cdfg_prov_bank.sv`; the engine carries `{idx, param}` from `cdfg_decode()`. Evidence below |
-| 7 Decoder generalization | **In progress** (planned 2026-12-09) | Plan in §4.1: four gated sub-steps 7a-7d. Decisions 7-11 in §7; decision 6 amended (the queue stores the CDFG id). 7a done (2026-12-09); evidence below |
+| 7 Decoder generalization | **In progress** (planned 2026-12-09) | Plan in §4.1: four gated sub-steps 7a-7d. Decisions 7-11 in §7; decision 6 amended (the queue stores the CDFG id). 7a and 7b done (2026-12-09); evidence below |
 | 8-15 | Not started | |
 
 **Evidence for step 3** (the refactor is required to change nothing observable):
@@ -97,16 +97,36 @@ observable). Baselines were captured before the edit, in `tools/step7_baseline/`
 - Full core: 5/5 tests `SUCCESS`, all 7 CSVs byte-identical, 332 unit checks; the core was
   rebuilt and its warning list (136 lines) is identical to step 6c's.
 
+**Evidence for step 7b** (the CDFG issue path drives the core; required to change nothing
+observable).
+- Full core: 5/5 tests `SUCCESS`, all 7 CSVs byte-identical, 332 unit checks; the core was
+  rebuilt and its warning list is identical to step 6c's. The widened cross-check stayed
+  silent in all five tests: on every issue cycle of an alias it found the same issue
+  response, register-valid gating, operands, job identity, name and parameter as the
+  Phase-1 decoder.
+- Equivalence, contract self-test, configuration checks and timing: identical to 7a (the
+  engine, providers and table are untouched).
+- One-off breaks (decision 11), each run on the real core, then the file restored and checked
+  against its checksum:
+  - the new path reporting `register_read` 011 for delay instead of 001 stopped `cvxif_delay`
+    at cycle 927, its first CDFG issue (`CDFG DECODE MISMATCH instr=000526fb opcode=DELAY
+    ... resp=19 ... resp=1b`): the widened check is compiled in and reached;
+  - the new path ignoring `rs_valid[0]` stopped `cvxif_delay` at cycle 1000 (`instr=0006a77b
+    ... ready=0 ... ready=1`), a delay whose rs1 was still pending: the five tests do issue
+    aliases while a register is not ready, and the gating comparison ran on those cycles.
+
 **State of the RTL.** Changed: `core/cvxif_example/cdfg_engine.sv` (lifecycle only since
 step 3; since step 6 the queue holds the table index and parameter field instead of the
 Phase-1 opcode and `lat_sel`, and it imports `cdfg_cfg_pkg` only; since step 7a it also holds
 the CDFG id),
-`core/cvxif_example/cvxif_example_coprocessor.sv` (calls `cdfg_decode()` for the engine,
-plus the simulation-only cross-check), new `cdfg_prov_delay.sv`, `cdfg_prov_demo.sv`,
+`core/cvxif_example/cvxif_example_coprocessor.sv` (since step 7b it answers every
+`cdfg_decode()` hit from the table and builds the engine's job from the request, decision 7;
+a simulation-only check compares that answer with the Phase-1 decoder's), new `cdfg_prov_delay.sv`, `cdfg_prov_demo.sv`,
 `cdfg_dispatch.sv` and the generated `cdfg_prov_bank.sv`, the file lists (which now also
 carry `include/cdfg_cfg_pkg.sv`). `cdfg_prov_legacy.sv` is deleted. Unchanged: the Phase-1
-decoder (still decides accept, writeback, `register_read` and `is_cdfg_op`), the instruction
-package, all core files.
+decoder (it still decodes the aliases until step 7c, but since 7b its answer reaches only the
+cross-check and the ALU, which ignores `DELAY` / `CDFG_DEMO`), the instruction package, all
+core files.
 
 **Deviation from the step-3 row (and from the letter of decision 6).** `cdfg_id` and `job_seq`
 are *not* in the job record. Since step 6 the engine receives `cdfg_id` as a port, but only the
