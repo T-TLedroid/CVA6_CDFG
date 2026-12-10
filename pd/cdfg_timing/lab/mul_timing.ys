@@ -1,0 +1,10 @@
+# Exercise for pd/cdfg_timing/yosys_synth_guide.md: time mul_test.sv (a*b alone).
+# Run from the repo root: yosys -q pd/cdfg_timing/lab/mul_timing.ys
+plugin -i slang
+read_slang pd/cdfg_timing/lab/mul_test.sv
+hierarchy -top mul_test
+synth -top mul_test -flatten -noabc -booth -extra-map +/choices/kogge-stone.v
+dfflibmap -liberty tools/nangate45/NangateOpenCellLibrary_typical.lib
+read_liberty -lib tools/nangate45/NangateOpenCellLibrary_typical.lib
+stat
+tee -o pd/cdfg_timing/lab/mul.log abc -liberty tools/nangate45/NangateOpenCellLibrary_typical.lib -constr pd/cdfg_timing/lab/constr.txt -script pd/cdfg_timing/lab/map.abc

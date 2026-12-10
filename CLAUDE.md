@@ -91,7 +91,9 @@ make clean
 ```bash
 # The one regression command: engine unit TB (332 checks), 5 full-core tests on cv32a65x
 # with CSV reports, and the Phase-2 stages: provider contract self-test, CDFG
-# configuration checks, engine equivalence against the frozen Phase-1 engine. ~2.5 min.
+# configuration checks, engine equivalence against the frozen Phase-1 engine, and the
+# timing check (every provider and the engine at most 0.9 of the core multiplier's
+# worst path; needs Yosys + Nangate45 in tools/). ~2.5 min.
 bash verif/regress/run_autoisa_direct_ci_all.sh
 
 # CDFG table -> generated files. Edit config/cdfg/cdfg_table.yaml, never the generated
@@ -99,6 +101,11 @@ bash verif/regress/run_autoisa_direct_ci_all.sh
 python3 util/gen_cdfg_cfg.py            # rewrites core/cvxif_example/include/cdfg_cfg_pkg.sv
                                         # and core/cvxif_example/cdfg_prov_bank.sv
 python3 util/gen_cdfg_cfg.py --list     # ids, providers, .insn line per CDFG
+
+# Timing: every provider in the table, alone and inside the engine, against the core's
+# multiplier (Yosys + Nangate45, open-source; ~10 s). Tables in pd/cdfg_timing/out/summary.md.
+python3 pd/cdfg_timing/cdfg_timing.py
+python3 pd/cdfg_timing/cdfg_timing.py --max-ratio 0.9   # the regression's check; exit 1 if over
 ```
 
 It must stay green after every change to `core/cvxif_example/`, and
@@ -114,6 +121,8 @@ table index from `cdfg_decode()`, and `cdfg_dispatch.sv` starts the provider at 
 - `AUTOISA_DIRECT_CI_PHASE2_PLAN.md` — Phase 2 plan and current status (configuration-driven CDFG providers)
 - `AUTOISA_DIRECT_CI_PROVIDER_CONTRACT.md` — engine/provider interface rules C1-C6
 - `AUTOISA_DIRECT_CI_SETUP.md` — local tool environment
+- `pd/cdfg_timing/README.md` — does a provider fit in one cycle: method, latest results, limits, the regression check and what to do when it fails
+- `pd/cdfg_timing/yosys_synth_guide.md` — hands-on Yosys synthesis and timing tutorial (practice files in `pd/cdfg_timing/lab/`)
 
 ## Environment Variables
 

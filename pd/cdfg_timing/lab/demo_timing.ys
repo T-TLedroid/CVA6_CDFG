@@ -1,0 +1,29 @@
+# pd/cdfg_timing/yosys_synth_guide.md steps 1-5 as one script.
+# Run from the repo root: yosys -q -l pd/cdfg_timing/lab/demo_timing.log pd/cdfg_timing/lab/demo_timing.ys
+
+# 1. Read the RTL
+plugin -i slang
+read_slang -G PARAM_W=7 core/cvxif_example/cdfg_prov_demo.sv
+hierarchy -top cdfg_prov_demo
+
+# 2. Synthesize to generic gates (booth multiplier, Kogge-Stone adders)
+synth -top cdfg_prov_demo -flatten -noabc -booth -extra-map +/choices/kogge-stone.v
+
+# 3. Map flip-flops onto library cells; load the library's cell list
+dfflibmap -liberty tools/nangate45/NangateOpenCellLibrary_typical.lib
+read_liberty -lib tools/nangate45/NangateOpenCellLibrary_typical.lib
+stat
+design -save before_abc
+
+# 4. Whole design: map the logic and report the worst path
+tee -o pd/cdfg_timing/lab/whole.log abc -liberty tools/nangate45/NangateOpenCellLibrary_typical.lib -constr pd/cdfg_timing/lab/constr.txt -script pd/cdfg_timing/lab/map.abc
+stat -liberty tools/nangate45/NangateOpenCellLibrary_typical.lib
+
+# 5. Only the logic that feeds mul_q
+design -load before_abc
+select -set ep w:mul_q %ci1
+select -list @ep
+select @ep %ci*:-DFFR_X1,DFFS_X1[Q,QN]
+select -count
+tee -o pd/cdfg_timing/lab/mul_q.log abc -liberty tools/nangate45/NangateOpenCellLibrary_typical.lib -constr pd/cdfg_timing/lab/constr.txt -script pd/cdfg_timing/lab/map.abc
+select -clear

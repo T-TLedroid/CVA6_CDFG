@@ -241,8 +241,9 @@ python3 cva6.py --testlist=../tests/testlist_cvxif.yaml --test cvxif_cdfg_demo \
 # likewise: --test cvxif_delay , --test cvxif_mac
 ```
 
-The whole suite (unit testbench, all directed tests, CSV reports, provider contract
-self-test) is one command: `bash verif/regress/run_autoisa_direct_ci_all.sh`.
+The whole suite (unit testbench, all directed tests, CSV reports, and the Phase-2 stages:
+provider contract self-test, configuration checks, engine equivalence, timing check) is one
+command: `bash verif/regress/run_autoisa_direct_ci_all.sh`.
 
 Pass/fail is reported by the Verilator testbench as `*** SUCCESS *** (tohost = 0)`
 or `*** FAILED *** (tohost = 1)` in the `*.log.iss`.

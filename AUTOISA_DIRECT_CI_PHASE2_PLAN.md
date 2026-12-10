@@ -9,8 +9,8 @@
 | Step | State | Evidence |
 |---|---|---|
 | 0 Baseline | **Done** | Full Phase-1 regression reproduced on this machine: 332 unit checks, 5/5 full-core tests `SUCCESS`, all 7 CSVs byte-identical to the committed ones |
-| 1 Provider contract | **Done** | [`AUTOISA_DIRECT_CI_PROVIDER_CONTRACT.md`](./AUTOISA_DIRECT_CI_PROVIDER_CONTRACT.md); checker + reference provider + self-test pass (legal run and 8/8 mutations); stage `[3/5]` of the regression command |
-| 2 YAML table + generator v0 | **Done** | `config/cdfg/cdfg_table.yaml` → `util/gen_cdfg_cfg.py` → `core/cvxif_example/include/cdfg_cfg_pkg.sv`. Encoding settled (§7.1). Stage `[4/5]`: generator tests 8/8 (32 invalid tables rejected), 256,455 consistency checks against the real Phase-1 decoder, and 7/7 mutations caught (`--mutations`) |
+| 1 Provider contract | **Done** | [`AUTOISA_DIRECT_CI_PROVIDER_CONTRACT.md`](./AUTOISA_DIRECT_CI_PROVIDER_CONTRACT.md); checker + reference provider + self-test pass (legal run and 8/8 mutations); stage `[3/6]` of the regression command |
+| 2 YAML table + generator v0 | **Done** | `config/cdfg/cdfg_table.yaml` → `util/gen_cdfg_cfg.py` → `core/cvxif_example/include/cdfg_cfg_pkg.sv`. Encoding settled (§7.1). Stage `[4/6]`: generator tests 8/8 (32 invalid tables rejected), 256,455 consistency checks against the real Phase-1 decoder, and 7/7 mutations caught (`--mutations`) |
 | 3 Engine refactor | **Done** | `cdfg_engine.sv` has no datapath; it drives the transitional provider `cdfg_prov_legacy.sv` through the contract (replaced by `cdfg_dispatch.sv` in step 6). Evidence below |
 | Decision 5 (`lat_sel` 5-7) | **Done** (2026-12-04) | §7 decision 5. Generator tests 8/8 (37 invalid tables rejected); `test_latency_matches_measured_csv` covers all 8 `lat_sel` values of `cus_delay` against the core. The CSV baseline changed once, on purpose (see below) |
 | Decision 6 (provider selection) | **Done** (2026-12-09) | §7 decision 6; implemented as step 6b |
@@ -22,7 +22,7 @@
 
 **Evidence for step 3** (the refactor is required to change nothing observable):
 - Unit testbench, unmodified: 332 checks pass and its complete output, including all 1,169 event-trace lines, is byte-identical to the Phase-1 engine's.
-- Lockstep equivalence against the frozen Phase-1 engine (`verif/regress/autoisa_direct_ci_equiv.sh`, stage `[5/5]`): 3 seeds x 300,000 cycles of random issue / commit / kill / backpressure, every output identical in every cycle and the event traces identical (about 85,000 lines per seed). Per seed, kills hit the queue head, the second entry, the running job, the done cycle (143-198 kill-vs-done races) and the buffered result; a share of the stimulus is protocol-illegal.
+- Lockstep equivalence against the frozen Phase-1 engine (`verif/regress/autoisa_direct_ci_equiv.sh`, stage `[5/6]`): 3 seeds x 300,000 cycles of random issue / commit / kill / backpressure, every output identical in every cycle and the event traces identical (about 85,000 lines per seed). Per seed, kills hit the queue head, the second entry, the running job, the done cycle (143-198 kill-vs-done races) and the buffered result; a share of the stimulus is protocol-illegal.
 - Seven deliberately broken engines / providers are each rejected as expected, among them the stale-kill hazard found in step 1 (`CONTRACT VIOLATION C2`), kill-vs-done, a one-cycle-late `done` and a wrong `DONE` trace line.
 - The provider on its own passes the contract testbench, including late `ack` and abort-while-done, which the engine can never produce: 9,959 jobs checked for exact latency and result.
 - Full core: 5/5 tests `SUCCESS`, all 7 CSVs byte-identical.
@@ -102,7 +102,9 @@ before then either. The queue entry carries the table index `cdfg_idx` and the p
 Side changes so far:
 - Local tool environment (venv, Verilator 5.008, Spike, local Boost): [`AUTOISA_DIRECT_CI_SETUP.md`](./AUTOISA_DIRECT_CI_SETUP.md).
 - `verif/tb/cvxif_cdfg/obj_dir/` (committed Verilator output with another machine's paths) removed from git and git-ignored; `run.sh` builds in `tools/cdfg_tb_obj`.
-- `verif/regress/run_autoisa_direct_ci_all.sh` now has five stages: engine unit testbench, full-core tests + CSV reports, provider contract self-test, CDFG configuration checks, engine equivalence.
+- `verif/regress/run_autoisa_direct_ci_all.sh` now has six stages: engine unit testbench, full-core tests + CSV reports, provider contract self-test, CDFG configuration checks, engine equivalence, CDFG timing check.
+- Open-source timing flow, `pd/cdfg_timing/` (2026-12-09): Yosys + the Nangate45 library compare every provider in the table, and the engine with all of them, against the core's one-cycle multiplier. Results, method and limits are in `pd/cdfg_timing/README.md`; tools in `AUTOISA_DIRECT_CI_SETUP.md` §4.7. Stage `[6/6]` (`verif/regress/autoisa_direct_ci_timing.sh`) fails if any of them has a worst register path above 0.9 of the multiplier's, in any of the three synthesis variants. Today's worst is 0.78 (`cdfg_engine`, the demo's multiply). The verdict assumes the chip's synthesis does not retime; see the README's Limits.
+- `cva6_UROP/` (a Python venv committed in `34ccd8293`, with another machine's paths, unused) removed from git; `/.venv/` added to `.gitignore`.
 - **CSV baseline changed once (decision 5).** `cvxif_delay.S` gained cases 7-9 (`lat_sel` 5/6/7), so `delay_events.csv` and `delay_latency.csv` were regenerated. The other five CSVs are unchanged. For the seven earlier jobs, the per-job intervals are unchanged (queue wait, `engine_lat`, end-to-end), and so are ids and `rd`. Their absolute cycle numbers did change, because the binary layout changed: everything after `main` moved by 52 bytes, and so did the branch targets inside `main`. The first job starts 17 cycles later; `_start` jumps to `_init`, which is linked after `main` and runs before it. Two gaps between cases grew, by 9 and 2 cycles, which is scalar fetch/issue timing, not engine timing. The per-job rows of `delay_latency.csv` changed as well: that section is keyed by transaction id, which the core reuses, so new jobs replace older rows (plan step 10). The committed CSVs are the baseline from here on; a second run reproduced all seven byte for byte.
 
 Steps 0-1 landed in commits `2d1b07e68` and `9dc08eacb`.
@@ -207,8 +209,9 @@ seam where multi-engine concurrency would later attach.
 ## 4. Work breakdown
 
 Each step must leave `bash verif/regress/run_autoisa_direct_ci_all.sh` green before the next starts
-(run it from the activated venv). The command now has five stages: engine unit testbench, full-core
-tests + CSV reports, provider contract self-test, CDFG configuration checks, engine equivalence. Until step 9 adds a new instruction, "green" also
+(run it from the activated venv). The command now has six stages: engine unit testbench, full-core
+tests + CSV reports, provider contract self-test, CDFG configuration checks, engine equivalence,
+CDFG timing check. Until step 9 adds a new instruction, "green" also
 means `git status --short results/` prints nothing (CSVs byte-identical to the baseline).
 
 | # | Task | Output | Notes |

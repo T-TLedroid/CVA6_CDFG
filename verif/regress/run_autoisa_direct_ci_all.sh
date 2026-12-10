@@ -14,10 +14,15 @@
 #   5. the Phase-2 CDFG configuration checks (config/cdfg/cdfg_table.yaml and
 #      its generated package against the Phase-1 decoder);
 #   6. the Phase-2 engine equivalence check: the refactored engine in lockstep
-#      with the frozen Phase-1 engine, plus mutations.
+#      with the frozen Phase-1 engine, plus mutations;
+#   7. the CDFG timing check: every provider and the engine synthesized with
+#      Yosys onto Nangate45 must have a worst register path of at most 0.9 of
+#      the core multiplier's (pd/cdfg_timing/README.md; needs the tools of
+#      AUTOISA_DIRECT_CI_SETUP.md §4.7).
 #
 # Exit status: 0 only if every unit case, every directed test, the provider
-# contract self-test, the configuration checks and the equivalence check PASS.
+# contract self-test, the configuration checks, the equivalence check and the
+# timing check PASS.
 set -o pipefail
 
 [ -n "${RISCV:-}" ] || { echo "Error: RISCV variable undefined (activate the venv: source .venv/bin/activate -- see AUTOISA_DIRECT_CI_SETUP.md)"; exit 1; }
@@ -30,33 +35,39 @@ echo "# AutoISA Direct-CI Phase-1 verification"
 echo "############################################################"
 
 echo
-echo "=== [1/5] module unit testbench ==="
+echo "=== [1/6] module unit testbench ==="
 if ! bash verif/regress/autoisa_direct_ci_unit.sh; then
   echo "FAILED: unit testbench"; exit 1
 fi
 
 echo
-echo "=== [2/5] directed + randomized + overlap (full core) + CSV reports ==="
+echo "=== [2/6] directed + randomized + overlap (full core) + CSV reports ==="
 if ! bash verif/regress/autoisa_direct_ci.sh; then
   echo "FAILED: directed/regression"; exit 1
 fi
 
 echo
-echo "=== [3/5] provider contract self-test ==="
+echo "=== [3/6] provider contract self-test ==="
 if ! bash verif/regress/autoisa_direct_ci_provider_contract.sh; then
   echo "FAILED: provider contract self-test"; exit 1
 fi
 
 echo
-echo "=== [4/5] CDFG configuration checks ==="
+echo "=== [4/6] CDFG configuration checks ==="
 if ! bash verif/regress/autoisa_direct_ci_cfg.sh; then
   echo "FAILED: CDFG configuration checks"; exit 1
 fi
 
 echo
-echo "=== [5/5] engine equivalence vs frozen Phase-1 engine ==="
+echo "=== [5/6] engine equivalence vs frozen Phase-1 engine ==="
 if ! bash verif/regress/autoisa_direct_ci_equiv.sh --mutations; then
   echo "FAILED: engine equivalence"; exit 1
+fi
+
+echo
+echo "=== [6/6] CDFG timing: providers and engine vs the core multiplier ==="
+if ! bash verif/regress/autoisa_direct_ci_timing.sh; then
+  echo "FAILED: CDFG timing check"; exit 1
 fi
 
 echo

@@ -4,7 +4,7 @@
 > Checker: `verif/tb/cvxif_cdfg/cdfg_provider_checker.sv`.
 > Reference provider (template): `verif/tb/cvxif_cdfg/cdfg_prov_ref.sv`.
 > Self-test: `bash verif/regress/autoisa_direct_ci_provider_contract.sh`; it also runs as stage
-> `[3/5]` of `verif/regress/run_autoisa_direct_ci_all.sh`.
+> `[3/6]` of `verif/regress/run_autoisa_direct_ci_all.sh`.
 > Status (2026-12-09): the engine drives a provider through this contract (plan step 3, §5).
 > Since plan step 6 that provider is `core/cvxif_example/cdfg_dispatch.sv`, which presents
 > every CDFG's provider as one: it starts the provider of the job's table index and routes

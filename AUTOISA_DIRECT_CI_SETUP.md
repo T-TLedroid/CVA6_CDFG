@@ -20,11 +20,12 @@ Expected output of the one command:
 
 | Stage | Pass marker |
 |---|---|
-| `[1/5]` engine unit testbench | `[cdfg_tb] SUMMARY: 332 checks passed, 0 FAILED` |
-| `[2/5]` full core (cv32a65x) + CSV reports | five `SUCCESS` lines: `cvxif_mac`, `cvxif_delay`, `cvxif_cdfg_demo`, `autoisa_direct_ci_correctness`, `autoisa_direct_ci_overlap` |
-| `[3/5]` provider contract self-test (Phase 2) | `PASS (cdfg_prov_ref, 20000 cycles, rules C1-C6 clean)`, eight `mutation N  caught by Cx  ok`, `PASS (cdfg_prov_delay, 200000 cycles, rules C1-C6 clean)`, `PASS (cdfg_prov_demo, 200000 cycles, rules C1-C6 clean)`, `PASS (cdfg_dispatch, 200000 cycles, rules C1-C6 clean)`, `=== provider contract self-test: PASS ===` |
-| `[4/5]` CDFG configuration checks (Phase 2) | `cdfg_cfg_pkg.sv is up to date`, `cdfg_prov_bank.sv is up to date`, `[gen_cdfg_cfg test] 10 passed, 0 failed, 0 skipped`, `[cdfg_cfg_check] PASS: ... 0 failed`, `=== CDFG configuration checks: PASS ===` |
-| `[5/5]` engine equivalence (Phase 2) | three `seed N PASS: 300000 cycles, outputs identical, event traces identical`, eleven `mutation ... rejected: ...  ok`, `=== engine equivalence: PASS ===` |
+| `[1/6]` engine unit testbench | `[cdfg_tb] SUMMARY: 332 checks passed, 0 FAILED` |
+| `[2/6]` full core (cv32a65x) + CSV reports | five `SUCCESS` lines: `cvxif_mac`, `cvxif_delay`, `cvxif_cdfg_demo`, `autoisa_direct_ci_correctness`, `autoisa_direct_ci_overlap` |
+| `[3/6]` provider contract self-test (Phase 2) | `PASS (cdfg_prov_ref, 20000 cycles, rules C1-C6 clean)`, eight `mutation N  caught by Cx  ok`, `PASS (cdfg_prov_delay, 200000 cycles, rules C1-C6 clean)`, `PASS (cdfg_prov_demo, 200000 cycles, rules C1-C6 clean)`, `PASS (cdfg_dispatch, 200000 cycles, rules C1-C6 clean)`, `=== provider contract self-test: PASS ===` |
+| `[4/6]` CDFG configuration checks (Phase 2) | `cdfg_cfg_pkg.sv is up to date`, `cdfg_prov_bank.sv is up to date`, `[gen_cdfg_cfg test] 10 passed, 0 failed, 0 skipped`, `[cdfg_cfg_check] PASS: ... 0 failed`, `=== CDFG configuration checks: PASS ===` |
+| `[5/6]` engine equivalence (Phase 2) | three `seed N PASS: 300000 cycles, outputs identical, event traces identical`, eleven `mutation ... rejected: ...  ok`, `=== engine equivalence: PASS ===` |
+| `[6/6]` CDFG timing check (Phase 2) | one `[cdfg_timing] ok ...` line per provider and engine per variant (9 today: 3 designs x 3 variants), `[cdfg_timing] PASS: all N (design, variant) pairs at or below 0.90 of the core multiplier`, `=== CDFG timing check: PASS ===` |
 | end | `ALL PHASE-1 VERIFICATION PASSED`, exit status 0 |
 
 Stage 2 rewrites `results/autoisa_direct_ci/*.csv`. They are deterministic, so
@@ -37,14 +38,16 @@ Stage 4 can also prove that its consistency check rejects wrong tables (seven mu
 bash verif/regress/autoisa_direct_ci_cfg.sh --mutations
 ```
 
-Stage 4 needs PyYAML (in the venv) and the RISC-V assembler (`RISCV`).
+Stage 4 needs PyYAML (in the venv) and the RISC-V assembler (`RISCV`). Stage 6 needs PyYAML and
+the synthesis tools of §4.7; it takes about 10 s and writes only to the git-ignored
+`pd/cdfg_timing/out/`.
 
 ## 2. What is installed where
 
 | Component | Location | Version | In git? |
 |---|---|---|---|
 | RISC-V toolchain | `/home/user/cva6toolchain` | `riscv-none-elf-gcc` 13.1.0 | outside the repo |
-| Python venv | `.venv/` | Python 3.12, `verif/sim/dv/requirements.txt` | no (`.git/info/exclude`) |
+| Python venv | `.venv/` | Python 3.12, `verif/sim/dv/requirements.txt` | no (`/.venv/` is git-ignored) |
 | Verilator | `tools/verilator-v5.008/` | 5.008 (tag `v5.008` + `verif/regress/verilator-v5.patch`) | no (`/tools/` is git-ignored) |
 | Spike | `tools/spike/` | 1.1.1-dev `b3149ab0` (vendored `riscv-isa-sim`) | no |
 | Boost (for Spike) | `tools/boost-local/` | 1.83, unpacked from Ubuntu `.deb`s | no |
@@ -52,6 +55,8 @@ Stage 4 needs PyYAML (in the venv) and the RISC-V assembler (`RISCV`).
 | Contract self-test build dir | `tools/cdfg_provider_contract_obj/` | generated | no |
 | Configuration check build dir | `tools/cdfg_cfg_check_obj/` | generated | no |
 | Equivalence build dirs | `tools/cdfg_equiv_obj/`, `tools/cdfg_equiv_obj.mut/` | generated | no |
+| Yosys + slang plugin (OSS CAD Suite) | `tools/oss-cad-suite/` | release 2026-12-09, Yosys 0.71+220 | no |
+| Nangate45 cell library | `tools/nangate45/NangateOpenCellLibrary_typical.lib` | OpenROAD-flow-scripts `6c6fc7e2` | no |
 
 Machine: Ubuntu 24.04. The system Verilator (`/usr/bin/verilator`, 5.020) is **not** usable for
 the full-core flow: `cva6.py` refuses any version other than 5.008.
@@ -87,7 +92,6 @@ Run from the repo root. Each tool lands in a git-ignored directory.
 
 ```bash
 python3 -m venv .venv
-echo ".venv/" >> .git/info/exclude
 .venv/bin/pip install -r verif/sim/dv/requirements.txt
 ```
 
@@ -184,6 +188,30 @@ sudo apt install libboost-regex-dev libboost-system-dev
 With this, §4.3 and the `BOOST_*` / `tools/boost-local` settings are unnecessary. Not done on
 this machine.
 
+### 4.7 Synthesis tools for the timing flow (no root)
+
+`pd/cdfg_timing/cdfg_timing.py` uses these (see `pd/cdfg_timing/README.md`), and so does stage
+`[6/6]` of the regression command, the CDFG timing check. Without them that stage fails.
+
+```bash
+cd tools
+curl -LO https://github.com/YosysHQ/oss-cad-suite-build/releases/download/2026-12-09/oss-cad-suite-linux-x64-20261209.tgz
+echo "47d45d058469b7b6b7ca0cdbaa2c9c8ce4f381b3b08271f6b2df91c77ec8b964  oss-cad-suite-linux-x64-20261209.tgz" | sha256sum -c
+tar xzf oss-cad-suite-linux-x64-20261209.tgz && rm oss-cad-suite-linux-x64-20261209.tgz   # 2.3 GB unpacked
+
+mkdir -p nangate45
+curl -L -o nangate45/NangateOpenCellLibrary_typical.lib \
+  https://raw.githubusercontent.com/The-OpenROAD-Project/OpenROAD-flow-scripts/6c6fc7e21b2d0b5b88b1a52d0a5860ea4d88e9e5/flow/platforms/nangate45/lib/NangateOpenCellLibrary_typical.lib
+echo "8d540a4d4cf6d09d27c87ad067857a9c0c2eeb023ab7a56e058cd3113db4e9b1  nangate45/NangateOpenCellLibrary_typical.lib" | sha256sum -c
+```
+
+**Do not put `tools/oss-cad-suite/bin` on `PATH`, and do not source its `environment`
+script.** The suite ships its own Verilator, and `cva6.py` accepts only 5.008. The timing
+script calls `tools/oss-cad-suite/bin/yosys` by its full path.
+
+The Nangate45 library comes with its own licence terms, given in the file header; it is not
+committed.
+
 ## 5. Troubleshooting
 
 | Symptom | Cause | Fix |
@@ -197,3 +225,6 @@ this machine.
 | Spike build: `Compatibility with CMake < 3.5 has been removed` (yaml-cpp) | CMake 4 rejects the old yaml-cpp project | `CMAKE_POLICY_VERSION_MINIMUM=3.5` |
 | Spike build: `svdpi.h` / `vpi_user.h: No such file` | DPI headers not on the include path | add Verilator's `include/vltstd` to `CPLUS_INCLUDE_PATH` and `C_INCLUDE_PATH` |
 | Verilator: `Unknown verilator comment` | An SV comment line starts with the word `verilator` (parsed as a directive) | Reword the comment |
+| Yosys sits at `Executing ABC pass` for many minutes on a multiplier | SAT sweeping (`&fraig`, `scorr`) in ABC's default script does not finish on large multipliers with Kogge-Stone adders | Use `synth -noabc` and the `ABC_SCRIPT` recipe in `pd/cdfg_timing/cdfg_timing.py`, as that script does |
+| Stage `[6/6]`: `FAILED: the timing flow did not run`, with `Yosys ... not found` or `liberty ... not found` | The synthesis tools are not installed | §4.7, or point `YOSYS` / `LIBERTY` at other copies |
+| `You are currently using version 5.055 of Verilator` after installing the synthesis tools | `tools/oss-cad-suite/bin` was put on `PATH` | Remove it from `PATH` (§4.7) |

@@ -1,0 +1,4 @@
+# Outputs of the guide's exercises (yosys_synth_guide.md)
+*.log
+*.svg
+*.dot
