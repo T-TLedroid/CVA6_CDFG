@@ -136,8 +136,10 @@ decodes only the ALU instructions. Since step 7d the class encoding runs through
 core too (`<mnemonic>_cls` macros in `cvxif_macros.h`, tests `cvxif_cdfg_class*.S`). Since
 step 9 the table holds a third CDFG, `varmul` (id 3, `cus_varmul_cls`, `cdfg_prov_varmul.sv`):
 rd = rs1 * rs2 in max(1, bitlen(rs2)) cycles, the first latency that depends on operand data
-(table expression `bitlen(b) if b != 0 else 1`). It was added with a table entry and a provider
-only; `cdfg_engine.sv`, `cdfg_dispatch.sv` and `cvxif_example_coprocessor.sv` did not change.
+(table expression `bitlen(b) if b != 0 else 1`). `cdfg_engine.sv`, `cdfg_dispatch.sv` and
+`cvxif_example_coprocessor.sv` did not change; the RTL change is the provider plus the two
+generated files. File lists, scripts and tests still need hand edits per CDFG; the list is in
+the Phase-2 plan below the §4 table.
 Its tests are `cvxif_cdfg_varmul.S` (latency of every job checked against the table) and
 `autoisa_direct_ci_varmul.c`. Documents:
 
