@@ -21,7 +21,7 @@
 | 8 Regression gate | **Done** (2026-12-10) | Plan in §4.2. `autoisa_direct_ci_phase1_diff.sh` runs the same CV-X-IF tests on the Phase-1 and the Phase-2 RTL, on cv32a60x, cv32a65x and `cv64a6_imafdc_sv39_copro` (the 64-bit default builds no coprocessor; §4.2 correction): 21/21 pairs identical, the class tests pass, the Phase-1 canary fails; 26/26 after the follow-ups (two upstream tests ported). Not part of the one command. Evidence below; the rs3 fault is confirmed (§6 risk 3) |
 | Cleanup after step 8 | **Done** (2026-12-10) | Docs and test tooling, no behaviour change: the orphan `events.csv` / `latency.csv` removed, stage 2 writes to a fixed output directory, the step-8 rs3 note corrected, two engine comments. Evidence below |
 | Decode-path timing (after step 8) | **Done** (2026-12-10) | Report only: the coprocessor's issue path back to the core, `cdfg_decode()` -> `issue_ready`, 0.37 ns (0.22 of the core multiplier) with the 2-entry table; closes the timing README's step-7 item. Evidence below |
-| 9 Variable-latency provider | **Planned** (2026-12-10) | §4.3; decisions 12-14 in §7 |
+| 9 Variable-latency provider | **In progress** (2026-12-10): 9a done | §4.3; decisions 12-14 in §7. Evidence below |
 | 10-15 | Not started | |
 
 **Evidence for step 3** (the refactor is required to change nothing observable):
@@ -321,6 +321,30 @@ decide the accept; step 7's evidence re-ran timing for the engine and the provid
   core registers, and no budget is agreed. The timing stage prints it as one `[cdfg_timing]
   info` line per variant; the 9 checked pairs and their ratios are unchanged. Step 9 repeats the
   measurement with three table entries.
+
+**Evidence for step 9a** (generator support for the third CDFG; no table or RTL change).
+Baselines were captured first, in `tools/step9_baseline/` (commit `c064d301e`): the regression
+log, the unit testbench's full output with the event trace (1,175 lines, identical to the step-7
+baseline apart from the `$finish` line), contract statistics, equivalence results, the check
+count, the timing summary, the core build's warning list (136 lines, identical to step 7's) and
+the per-test cycle and `ACCEPT` counts.
+- `util/gen_cdfg_cfg.py`: expressions may call `bitlen(x)`, with exactly one positional argument;
+  every other call is rejected. Zero-parameter CDFGs needed no change: the generator already
+  emits `param_mask` 0 and `param_width` 0, and an `.insn` template with parameter field 0.
+- `util/test_gen_cdfg_cfg.py`: `bitlen` expression cases; five new negative cases (an unknown
+  function, a method, two arguments, a keyword argument, a `bitlen` latency that can be 0), so 42
+  invalid tables are rejected; the existing `abs(a)` case now expects the new message.
+  `test_latency_matches_measured_csv` checks only CDFGs whose latency depends on parameters
+  alone (the CSVs carry the parameter field, not the operands), and needs per-`lat_sel` coverage
+  only of CDFGs that have a parameter. Without this it would have failed as soon as 9c adds an
+  entry without parameters.
+- One-off check (`tools/step9_baseline/zero_param_lint.sh`): a table with a zero-parameter third
+  entry (latency `bitlen(b) if b != 0 else 1`) generates `NbCdfg` 3, `CdfgIdxWidth` 2,
+  `CDFG_IDX_VARMUL` 2, and no `[-1:0]` declaration. Verilator `-Wall` lint of that package and
+  bank with the engine, dispatcher and `cdfg_decode()` gives the same result as the committed
+  two-entry table: no errors, the same two existing warnings.
+- Gate: `--check` unchanged; the one command green; generator tests 11/11; every count identical
+  to the baseline.
 
 **State of the RTL.** Changed: `core/cvxif_example/cdfg_engine.sv` (lifecycle only since
 step 3; since step 6 the queue holds the table index and parameter field instead of the

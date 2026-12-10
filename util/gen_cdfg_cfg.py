@@ -103,6 +103,18 @@ _BINOPS = {
     ast.RShift: lambda a, b: a >> b,
 }
 _UNOPS = {ast.USub: lambda a: -a, ast.Invert: lambda a: ~a}
+
+
+def _bitlen(v):
+    if v < 0:
+        raise CfgError(f"bitlen() of a negative value ({v})")
+    return v.bit_length()
+
+
+# Functions an expression may call, each with one positional argument.
+# bitlen(x): the number of bits needed to write x, 0 for 0 (Python's
+# int.bit_length; C: x ? XLEN - clz(x) : 0; SystemVerilog: $clog2(x + 1)).
+_FUNCS = {"bitlen": _bitlen}
 _CMPOPS = {
     ast.Lt: lambda a, b: a < b, ast.LtE: lambda a, b: a <= b,
     ast.Gt: lambda a, b: a > b, ast.GtE: lambda a, b: a >= b,
@@ -113,7 +125,8 @@ _CMPOPS = {
 def expr_names(where, text):
     """Parse an expression and return the names it uses.
 
-    Allowed: integer constants, names, + - * & | ^ << >>, unary - ~, and the
+    Allowed: integer constants, names, + - * & | ^ << >>, unary - ~, the
+    function bitlen(x) (the number of bits needed to write x; 0 for 0), and the
     conditional `x if a <cmp> b else y` whose condition is exactly one
     comparison (< <= > >= == !=). A comparison is not allowed anywhere else, so
     every expression has an integer value and maps directly onto C and
@@ -153,6 +166,14 @@ def expr_names(where, text):
             check(cond.comparators[0])
             check(node.body)
             check(node.orelse)
+        elif isinstance(node, ast.Call):
+            if not (isinstance(node.func, ast.Name) and node.func.id in _FUNCS):
+                raise CfgError(f"{where}: only {', '.join(f + '()' for f in sorted(_FUNCS))}"
+                               f" may be called in {text!r}")
+            if len(node.args) != 1 or node.keywords:
+                raise CfgError(f"{where}: {node.func.id}() takes exactly one positional"
+                               f" argument in {text!r}")
+            check(node.args[0])
         elif isinstance(node, ast.Compare):
             raise CfgError(f"{where}: a comparison is only allowed as the condition of"
                            f" 'x if a < b else y' in {text!r}")
@@ -177,6 +198,8 @@ def eval_expr(text, env, xlen=None):
             return wrap(env[node.id])
         if isinstance(node, ast.UnaryOp):
             return wrap(_UNOPS[type(node.op)](ev(node.operand)))
+        if isinstance(node, ast.Call):   # one argument, a known function: expr_names()
+            return wrap(_FUNCS[node.func.id](ev(node.args[0])))
         if isinstance(node, ast.IfExp):
             cond = node.test   # one comparison, enforced by expr_names()
             taken = _CMPOPS[type(cond.ops[0])](ev(cond.left), ev(cond.comparators[0]))

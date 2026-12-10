@@ -56,7 +56,8 @@
 #                 provider's timing for every value in `values`; it does not
 #                 set it (the provider RTL does).
 #                 Expressions: integer constants, names, + - * & | ^ << >>,
-#                 unary - ~, and `x if a <cmp> b else y` with exactly one
+#                 unary - ~, bitlen(x) (the number of bits needed to write x,
+#                 0 for 0), and `x if a <cmp> b else y` with exactly one
 #                 comparison (< <= > >= == !=) as its condition.
 #   legacy_alias  optional Phase-1 encoding that keeps decoding to this CDFG so
 #                 the Phase-1 tests stay bit-exact. instr/mask as 32-bit strings.

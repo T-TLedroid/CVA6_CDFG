@@ -12,7 +12,8 @@ package and provider bank (current, one instance per CDFG on its own index, ever
 provider file present); the validator (one negative case per rule); the
 assembler round trip of every .insn template
 and of the legacy and class-encoded (<mnemonic>_cls) macros in cvxif_macros.h; and
-the latency expressions against the measured latency CSVs.
+the latency expressions against the measured latency CSVs (CDFGs whose latency
+depends on an operand are checked against their own test's vectors instead).
 
 The mutations are deliberately wrong-but-plausible packages. They are consumed
 by verif/regress/autoisa_direct_ci_cfg.sh --mutations, which requires the
@@ -98,7 +99,7 @@ NEGATIVE = [
     ("register name used as a parameter name",
      lambda r: _third(r, params=[{"name": "rd", "width": 1}]), "register name"),
     ("reference uses an unknown name", lambda r: _third(r, reference="a + z"), "unknown name"),
-    ("reference uses a function call", lambda r: _third(r, reference="abs(a)"), "not allowed"),
+    ("reference uses a function call", lambda r: _third(r, reference="abs(a)"), "may be called"),
     ("reference uses division", lambda r: _third(r, reference="a / b"), "not allowed"),
     ("comparison used as a value", lambda r: _third(r, reference="a < b"),
      "only allowed as the condition"),
@@ -110,6 +111,16 @@ NEGATIVE = [
      lambda r: _third(r, reference="a if a < 1 and b < 1 else b"), "must be one comparison"),
     ("conditional uses an unknown name",
      lambda r: _third(r, latency="1 if z < 2 else 2"), "unknown name"),
+    ("call of an unknown function",
+     lambda r: _third(r, latency="popcount(b) + 1"), "may be called"),
+    ("call of a method",
+     lambda r: _third(r, latency="math.bitlen(b) + 1"), "may be called"),
+    ("bitlen with two arguments",
+     lambda r: _third(r, latency="bitlen(a, b) + 1"), "exactly one positional"),
+    ("bitlen with a keyword argument",
+     lambda r: _third(r, latency="bitlen(x=b) + 1"), "exactly one positional"),
+    ("bitlen latency below one cycle",
+     lambda r: _third(r, latency="bitlen(b)"), "below 1 cycle"),
     ("latency below one cycle", lambda r: by_name(r, "delay").update(latency="lat_sel"),
      "below 1 cycle"),
     ("writeback without reference", lambda r: by_name(r, "delay").pop("reference"),
@@ -339,6 +350,13 @@ def test_expressions():
     # With xlen, values wrap first, so comparisons are unsigned: -1 is 2^32 - 1.
     assert g.eval_expr("1 if -a > b else 0", dict(a=1, b=5), 32) == 1
     assert g.expr_names("t", "x if y < 3 else z << w") == {"x", "y", "z", "w"}
+    # bitlen(): bits needed to write the value, 0 for 0; the function is not a name.
+    varlat = "bitlen(b) if b != 0 else 1"
+    assert g.expr_names("t", varlat) == {"b"}
+    assert [g.eval_expr(varlat, dict(b=v)) for v in (0, 1, 2, 3, 4, 255, 256, 0xFFFFFFFF)] == \
+        [1, 1, 2, 2, 3, 8, 9, 32]
+    assert g.eval_expr("bitlen(-a)", dict(a=1), 32) == 32      # wrapped first: 2^32 - 1
+    assert g.eval_expr("bitlen(a << 40)", dict(a=1), 64) == 41
 
 
 def _toolchain():
@@ -447,10 +465,18 @@ def test_class_macros_assemble():
     return f"{len(lines)} class-encoded instructions"
 
 
+def _data_dependent(c):
+    """True if the CDFG's latency names an operand, so it depends on the data."""
+    return bool(g.expr_names("latency", c["latency"]) & {op["name"] for op in c["operands"]})
+
+
 def test_latency_matches_measured_csv():
-    """The latency expressions reproduce every engine_lat measured in Phase 1."""
+    """The latency expressions reproduce every engine_lat measured in Phase 1.
+
+    Only CDFGs whose latency depends on parameters alone: the CSVs carry the
+    parameter field (column lat), not the operands."""
     table = g.validate(raw_table())
-    by_trace = {c["name"].upper(): c for c in table["cdfgs"]}
+    by_trace = {c["name"].upper(): c for c in table["cdfgs"] if not _data_dependent(c)}
     files = sorted(glob.glob(os.path.join(RESULTS_DIR, "*latency.csv")))
     if not files:
         raise Skip(f"no latency CSVs in {RESULTS_DIR}")
@@ -463,15 +489,16 @@ def test_latency_matches_measured_csv():
                 if len(row) < 3 or row[0] not in by_trace:
                     continue
                 c = by_trace[row[0]]
-                assert len(c["params"]) == 1, c["name"]
-                env = {op["name"]: 0 for op in c["operands"]}
-                env[c["params"][0]["name"]] = int(row[1])
+                assert len(c["params"]) <= 1, c["name"]
+                env = {p["name"]: int(row[1]) for p in c["params"]}
                 got = g.eval_expr(c["latency"], env)
                 assert got == float(row[2]), (path, row, got)
                 rows += 1
                 seen.add((c["name"], int(row[1])))
     assert rows, f"no measurements found in {files}"
-    for c in table["cdfgs"]:
+    for c in by_trace.values():
+        if not c["params"]:
+            continue
         missing = [v for v in c["params"][0]["values"] if (c["name"], v) not in seen]
         assert not missing, f"{c['name']}: no measurement for lat_sel {missing}"
     return f"{rows} measured rows, {len(seen)} (cdfg, lat_sel) points"
