@@ -103,7 +103,8 @@ python3 util/gen_cdfg_cfg.py            # rewrites core/cvxif_example/include/cd
 python3 util/gen_cdfg_cfg.py --list     # ids, providers, .insn line per CDFG
 
 # Timing: every provider in the table, alone and inside the engine, against the core's
-# multiplier (Yosys + Nangate45, open-source; ~10 s). Tables in pd/cdfg_timing/out/summary.md.
+# multiplier (Yosys + Nangate45, open-source; ~10 s), plus the coprocessor's issue path back
+# to the core (report only). Tables in pd/cdfg_timing/out/summary.md.
 python3 pd/cdfg_timing/cdfg_timing.py
 python3 pd/cdfg_timing/cdfg_timing.py --max-ratio 0.9   # the regression's check; exit 1 if over
 

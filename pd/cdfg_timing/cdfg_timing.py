@@ -16,6 +16,9 @@ With --max-ratio R it is also a check: the exit status is 1 unless every
 provider and the engine, in every variant run, has a worst register path of at
 most R times the core multiplier's. The regression runs it with R = 0.9
 (verif/regress/autoisa_direct_ci_timing.sh).
+
+Designs with role "report" (cvxif_issue_path: the coprocessor's issue path
+back to the core) are measured and reported, but never checked.
 """
 
 import argparse
@@ -78,7 +81,7 @@ def provider_params():
 
 
 def build_designs():
-    """role: provider | engine | reference. 'inputs' says what drives the
+    """role: provider | engine | reference | report (measured, never checked). 'inputs' says what drives the
     design's input ports in the core: 'registers' if a path that starts at an
     input is a whole register-to-register path, 'partial' if it is only the
     end of one."""
@@ -95,6 +98,16 @@ def build_designs():
             HERE / "wrappers/cdfg_engine_synth_top.sv"],
         "params": {}, "inputs": "partial",
         "what": "engine + dispatch + provider bank + cdfg_decode(), as in the coprocessor"}
+    designs["cvxif_issue_path"] = {
+        "role": "report", "top": "cvxif_copro_synth_top",
+        "files": CORE_PKGS + [CVX / "include/cvxif_instr_pkg.sv", CDFG_PKG]
+        + [CVX / f"{p}.sv" for p in provs] + [
+            CVX / "cdfg_prov_bank.sv", CVX / "cdfg_dispatch.sv", CVX / "cdfg_engine.sv",
+            CVX / "instr_decoder.sv", CVX / "compressed_instr_decoder.sv", CVX / "copro_alu.sv",
+            CVX / "cvxif_example_coprocessor.sv", HERE / "wrappers/cvxif_copro_synth_top.sv"],
+        "params": {}, "inputs": "partial",
+        "what": "the coprocessor's issue path (cdfg_decode, instr_decoder -> issue_ready, "
+                "issue_resp), cv32a65x types; report only"}
     designs["core_multiplier"] = {
         "role": "reference", "top": "core_mult_synth_top",
         "files": CORE_PKGS + [CORE / "multiplier.sv", HERE / "wrappers/core_mult_synth_top.sv"],
@@ -365,6 +378,11 @@ def check_fit(summaries, rows, limit):
     ref = {s["variant"]: s for s in summaries if s["role"] == "reference"}
     lines, n, bad = [], 0, 0
     for s in summaries:
+        if s["role"] == "report":
+            lines.append(f"[cdfg_timing] info {s['variant']:8s} {s['design']:16s} "
+                         f"{fmt_ps(s.get('worst_output_ps'))} ns to an output, "
+                         f"{short_path(s.get('worst_output_path', ''))} (report only, not checked)")
+            continue
         if s["role"] == "reference":
             continue
         n += 1
@@ -410,7 +428,7 @@ def main():
             ap.error("--max-ratio must be positive")
         if "core_multiplier" not in a.designs:
             ap.error("--max-ratio needs core_multiplier among --designs")
-        if all(DESIGNS[d]["role"] == "reference" for d in a.designs):
+        if all(DESIGNS[d]["role"] in ("reference", "report") for d in a.designs):
             ap.error("--max-ratio needs at least one provider or cdfg_engine among --designs")
 
     for p, what in ((a.yosys, "Yosys (set YOSYS or --yosys)"), (a.liberty, "liberty (set LIBERTY or --liberty)")):
@@ -457,13 +475,14 @@ def main():
         s["worst_input_ps"] = w_in["delay_ps"] if w_in else None
         s["worst_input_path"] = f"{w_in['start']} -> {w_in['endpoint']}" if w_in else ""
         s["worst_output_ps"] = w_out["delay_ps"] if w_out else None
+        s["worst_output_path"] = f"{w_out['start']} -> {w_out['output']}" if w_out else ""
     for s in summaries:
         rv = ref.get(s["variant"])
         s["vs_multiplier"] = (round(s["worst_reg_ps"] / rv["worst_reg_ps"], 2)
                               if rv and rv.get("worst_reg_ps") and s["worst_reg_ps"] is not None else None)
 
     fields = ["design", "variant", "role", "flops", "area_um2", "worst_reg_ps", "worst_reg_path",
-              "vs_multiplier", "worst_input_ps", "worst_input_path", "worst_output_ps",
+              "vs_multiplier", "worst_input_ps", "worst_input_path", "worst_output_ps", "worst_output_path",
               "whole_delay_ps", "whole_start", "inputs", "seconds"]
     with open(a.out / "summary.csv", "w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=fields, extrasaction="ignore")
@@ -489,6 +508,22 @@ def main():
                          f"{fmt_ps(s['worst_reg_ps'])} | {short_path(s['worst_reg_path'])} | "
                          f"{'-' if vm is None else f'{vm:.2f}'} | "
                          f"{fmt_ps(s['worst_input_ps'])} | {short_path(s['worst_input_path'])} |")
+    rep = [s for s in summaries if s["role"] == "report"]
+    if rep:
+        lines += ["\n## Report only: the coprocessor's issue path back to the core\n",
+                  "Worst path into `issue_ready` / `issue_resp` (the answer the core needs in "
+                  "the issue cycle). It starts at a port the core drives or at a coprocessor "
+                  "register and ends at a port the core reads, so it is only the coprocessor's "
+                  "share of a core path. Not checked against any limit.\n",
+                  "| variant | design | worst to output (ns) | from -> to | vs mult |",
+                  "|---|---|---:|---|---:|"]
+        for s in rep:
+            rv = ref.get(s["variant"])
+            vm = (s["worst_output_ps"] / rv["worst_reg_ps"]
+                  if rv and rv.get("worst_reg_ps") and s.get("worst_output_ps") else None)
+            lines.append(f"| {s['variant']} | {s['design']} | {fmt_ps(s['worst_output_ps'])} | "
+                         f"{short_path(s['worst_output_path'])} | "
+                         f"{'-' if vm is None else f'{vm:.2f}'} |")
     first = a.variants[0]
     lines += [f"\n## Per register group, variant `{first}` (every variant: groups.csv)\n",
               "| design | ends at | flops | delay (ns) | starts at |",

@@ -20,6 +20,7 @@
 | 7 Decoder generalization | **Done** (2026-12-09) | Plan in §4.1: four gated sub-steps 7a-7d, one commit each. Decisions 7-11 in §7; decision 6 amended (the queue stores the CDFG id). `cdfg_decode()` alone decides which instructions are CDFGs, and class-encoded instructions run through the real core. Evidence below |
 | 8 Regression gate | **Done** (2026-12-10) | Plan in §4.2. `autoisa_direct_ci_phase1_diff.sh` runs the same CV-X-IF tests on the Phase-1 and the Phase-2 RTL, on cv32a60x, cv32a65x and `cv64a6_imafdc_sv39_copro` (the 64-bit default builds no coprocessor; §4.2 correction): 21/21 pairs identical, the class tests pass, the Phase-1 canary fails; 26/26 after the follow-ups (two upstream tests ported). Not part of the one command. Evidence below; the rs3 fault is confirmed (§6 risk 3) |
 | Cleanup after step 8 | **Done** (2026-12-10) | Docs and test tooling, no behaviour change: the orphan `events.csv` / `latency.csv` removed, stage 2 writes to a fixed output directory, the step-8 rs3 note corrected, two engine comments. Evidence below |
+| Decode-path timing (after step 8) | **Done** (2026-12-10) | Report only: the coprocessor's issue path back to the core, `cdfg_decode()` -> `issue_ready`, 0.37 ns (0.22 of the core multiplier) with the 2-entry table; closes the timing README's step-7 item. Evidence below |
 | 9-15 | Not started | |
 
 **Evidence for step 3** (the refactor is required to change nothing observable):
@@ -304,6 +305,21 @@ differential (26/26 identical, `summary.txt` byte-identical to the step-8 one) a
   and `ACCEPT` counts (0 / 10 / 6 / 152 / 8 / 21 / 0); contract; configuration (343,420
   checks); equivalence (87,046 / 80,653 / 85,463 trace lines); timing (9 pairs).
   `git status --short results/` showed only the two deletions.
+
+**Decode-path timing** (2026-12-10; timing flow only, no RTL change). The timing README asked
+for the path from `cdfg_decode()` back to the core to be checked once step 7 let the decode
+decide the accept; step 7's evidence re-ran timing for the engine and the providers only.
+- New report-only design `cvxif_issue_path` in `pd/cdfg_timing/cdfg_timing.py`:
+  `wrappers/cvxif_copro_synth_top.sv` instantiates the real `cvxif_example_coprocessor` with the
+  cv32a65x CV-X-IF types, built from `CVA6Cfg` as `core/cva6.sv` builds them, and exposes only
+  `issue_ready` and `issue_resp`, so synthesis keeps only the issue path.
+- Worst path into an output: 0.37 ns in all three variants, from `issue_req.instr[28]` (the
+  parameter field that `cdfg_decode()` compares with each CDFG's must-be-zero bits) to
+  `issue_ready`; 0.22 of the core multiplier's path in `booth_ks`.
+- Report only, never checked: it is the coprocessor's share of a path that starts and ends in
+  core registers, and no budget is agreed. The timing stage prints it as one `[cdfg_timing]
+  info` line per variant; the 9 checked pairs and their ratios are unchanged. Step 9 repeats the
+  measurement with three table entries.
 
 **State of the RTL.** Changed: `core/cvxif_example/cdfg_engine.sv` (lifecycle only since
 step 3; since step 6 the queue holds the table index and parameter field instead of the

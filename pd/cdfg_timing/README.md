@@ -30,7 +30,9 @@ no change here. It holds:
 
 - every provider on its own;
 - the engine with all providers (`cdfg_engine`);
-- the reference (`core_multiplier`).
+- the reference (`core_multiplier`);
+- report only, never checked: the coprocessor's issue path back to the core (`cvxif_issue_path`,
+  see "The issue path back to the core" under Results).
 
 The script prints `summary.md` and writes these files into `pd/cdfg_timing/out/`
 (git-ignored):
@@ -112,8 +114,9 @@ default by about 4%, and this is one library with no wires. A provider at 0.95 w
 some reasonable flows and fail in others, so 0.9 is the most that counts as clearly fitting.
 Today's worst is 0.78 (`cdfg_engine`, `booth_ks`).
 
-The check covers only what this flow measures. It does not cover the retiming question, the
-partial paths from input ports, or the decode path back to the core; see Limits.
+The check covers only what this flow measures. It does not cover the retiming question or the
+partial paths from input ports; see Limits. The issue path back to the core is measured but
+not checked: the stage prints it as one `[cdfg_timing] info` line per variant.
 
 The stage prints one `[cdfg_timing]` line per design and variant, then
 `=== CDFG timing check: PASS ===`. The full output is in `out/check.log`, and the tables are
@@ -185,6 +188,28 @@ What the numbers say:
 - So one multiply per stage is safe and a multiply followed by an add is borderline. Put a
   register after each multiply, as the demo does, or measure the chained stage.
 
+### The issue path back to the core (report only, measured 2026-12-10)
+
+Since Phase-2 step 7, `cdfg_decode()` decides in the issue cycle whether the coprocessor accepts
+an instruction: the core presents `issue_req.instr` and `register.rs_valid` and needs
+`issue_ready` and the issue response (accept, writeback, `register_read`) back in the same
+cycle. The design `cvxif_issue_path` (`wrappers/cvxif_copro_synth_top.sv`) is the real
+`cvxif_example_coprocessor` with the cv32a65x CV-X-IF types, built as `core/cva6.sv` builds
+them; only `issue_ready` and `issue_resp` leave the wrapper, so synthesis removes the result
+datapaths.
+
+| table entries | worst path into an output (ns) | from -> to | vs mult (`booth_ks`) |
+|---:|---:|---|---:|
+| 2 (`delay`, `cdfg_demo`) | 0.37 in all three variants | `issue_req.instr[28]` -> `issue_ready` | 0.22 |
+
+- `instr[28]` is in the parameter field, which `cdfg_decode()` compares with each CDFG's
+  must-be-zero bits; the hit then selects the CDFG or the ALU answer for `issue_ready`. That
+  is the logic that grows with every table entry. Phase-2 step 9 adds a third entry and
+  repeats this measurement.
+- It is only the coprocessor's share: the path starts in core registers and ends in core
+  registers, and the core logic on both sides is not measured. So there is no budget and no
+  check, only the trend. For scale, 0.37 ns is about a fifth of the core multiplier's path.
+
 These numbers go stale as the RTL changes. Rerun the script to refresh them; every run of the
 regression command also rewrites `out/summary.md`. The tables above are not updated
 automatically.
@@ -250,12 +275,11 @@ Two wrappers in `wrappers/` reproduce what drives the designs in the core:
     which also makes them harder for a tool to retime.
   - `pd/synth/cva6_synth.tcl` does not retime. The upstream CI synthesis uses an external flow
     that is not in this repo.
-- **The decode path back to the core is not measured.** `cdfg_engine` covers `cdfg_decode()` only
-  as far as the queue registers.
-  - Once step 7 of the Phase-2 plan lets `cdfg_decode()` decide the accept, the decode drives
-    `issue_ready` and the issue response back to the core in the same cycle.
-  - That path is part of the core's issue-stage timing and grows with the table, so check it
-    when step 7 lands.
+- **The decode path back to the core is measured only in part.** Since step 7 of the Phase-2
+  plan `cdfg_decode()` drives `issue_ready` and the issue response back to the core in the same
+  cycle. `cvxif_issue_path` measures the coprocessor's share of that path (Results, "The issue
+  path back to the core"); the core logic before and after it is not measured, so it is
+  reported, not checked.
 - **The core's critical path is not measured.** The multiplier only gives a lower bound on the
   clock period.
 - **Multiply-then-add is pessimistic here.** Yosys maps a multiply and a following add
