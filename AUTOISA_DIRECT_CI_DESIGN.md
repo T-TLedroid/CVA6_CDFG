@@ -75,7 +75,8 @@ the selector is the CDFG table's parameter field from `cdfg_decode()`, and since
 `instr_decoder.sv` no longer decodes these two instructions at all; the encodings below
 are still accepted, as legacy aliases in the table. Since step 7d the class encoding of the
 Phase-2 plan §7.1 runs through the core as well, with the macros `cus_delay_cls` /
-`cus_cdfg_demo_cls`.)
+`cus_cdfg_demo_cls`. Step 9 added a third CDFG in the class encoding only, `cus_varmul`, id 3,
+macro `cus_varmul_cls rd, rs1, rs2`: rd = rs1 * rs2 in max(1, bitlen(rs2)) cycles.)
 
 ```
 DELAY      R-type:  funct7[6:3]=0000 (base) | funct7[2:0]=lat_sel | funct3=010 | opcode=1111011 (CUSTOM-3)
@@ -123,7 +124,10 @@ kept in the queue entry too, for the later trace events of plan step 10. The eng
 `cdfg_dispatch.sv`: it starts the provider at `idx` and routes `ack`/`abort` to the one
 holding the job. The providers, one per table entry, are instantiated by the generated
 `cdfg_prov_bank.sv`: `cdfg_prov_delay.sv` and `cdfg_prov_demo.sv` (Phase 2 steps 3-5 moved
-the two Phase-1 datapaths there unchanged). The flow of the two datapaths is unchanged
+the two Phase-1 datapaths there unchanged), and since step 9 `cdfg_prov_varmul.sv`, a
+shift-add multiply that takes one bit of rs2 per cycle and ends after its highest set bit (the
+first latency that depends on operand data; added without changing the engine, the
+dispatcher or the coprocessor). The flow of the two datapaths is unchanged
 (`DELAY` is the one-stage case, in its own provider):
 
 ```
@@ -253,7 +257,10 @@ config, so other regressions are unaffected. See the project memory entry
 The tutorial (§8.5) notes the example coprocessor did not consume the commit
 interface and defers full-core `commit_kill` validation. This implementation
 **does** consume it, but the real core still drives `commit_kill=0`, so kill is
-only exercisable at module level — the remaining testbench work.
+only exercisable at module level — the remaining testbench work. The unit testbench
+(`verif/tb/cvxif_cdfg/cdfg_tb.sv`) does that for the Phase-1 operations and, since Phase 2
+step 9e, for `cus_varmul`: kill while running and in its done cycle, backpressure 1/2/4/8,
+a delay/varmul/demo queue and 132 randomized vectors.
 
 ## 8. File inventory
 
@@ -263,20 +270,25 @@ only exercisable at module level — the remaining testbench work.
 - `core/cvxif_example/cdfg_prov_bank.sv` — generated from `config/cdfg/cdfg_table.yaml`: one provider instance per CDFG (Phase 2 step 6).
 - `core/cvxif_example/cdfg_prov_delay.sv` — the `cus_delay` provider (Phase 2 step 4).
 - `core/cvxif_example/cdfg_prov_demo.sv` — the `cus_cdfg_demo` provider (Phase 2 step 5).
+- `core/cvxif_example/cdfg_prov_varmul.sv` — the `cus_varmul` provider (Phase 2 step 9).
 - `verif/tests/custom/cv_xif/cvxif_delay.S`, `cvxif_cdfg_demo.S` — directed self-check tests.
 - `verif/tests/custom/cv_xif/cvxif_cdfg_class.S`, `cvxif_cdfg_class_illegal.S` — the class
   encoding through the real core: every configured id and parameter value, read-after-write
   on rs1, the unused rs3 checked by timing; and the encodings the table must reject (Phase 2
   step 7d).
+- `verif/tests/custom/cv_xif/cvxif_cdfg_varmul.S`, `autoisa_direct_ci_varmul.c` — `cus_varmul`
+  through the real core: 84 directed cases whose measured latencies are checked against the
+  table, and 167 randomized vectors against a C reference (Phase 2 step 9d).
 
 **Modified**
 - `core/cvxif_example/include/cvxif_instr_pkg.sv` — `DELAY`/`CDFG_DEMO` opcodes + entries (Phase 2 step 7c removed the two entries; the opcode values stay for the frozen Phase-1 engine and the testbenches).
 - `core/cvxif_example/instr_decoder.sv` — emitted `latency_sel_o` (Phase 2 step 7c restored the upstream file).
 - `core/cvxif_example/cvxif_example_coprocessor.sv` — engine instance, issue routing, result arbiter, commit/backpressure wiring; since Phase 2 step 6 also `cdfg_decode()` of the instruction for the engine, and since step 7b the CDFG issue path that answers CDFG instructions from the table; since step 7c a simulation-only check that `instr_decoder` and `cdfg_decode()` never both claim an instruction.
 - `core/include/issue_stage.sv`, `core/issue_read_operands.sv`, `core/include/build_config_pkg.sv` — rs3 forwarding fixes.
-- `core/Flist.cva6`, `core/Flist.cva6_gate` — added `include/cdfg_cfg_pkg.sv`, `cdfg_engine.sv`, `cdfg_prov_delay.sv`, `cdfg_prov_demo.sv`, `cdfg_prov_bank.sv` and `cdfg_dispatch.sv`.
+- `core/Flist.cva6`, `core/Flist.cva6_gate` — added `include/cdfg_cfg_pkg.sv`, `cdfg_engine.sv`, `cdfg_prov_delay.sv`, `cdfg_prov_demo.sv`, `cdfg_prov_varmul.sv`, `cdfg_prov_bank.sv` and `cdfg_dispatch.sv`.
 - `verif/tests/custom/cv_xif/cvxif_macros.h` — `cus_delay` / `cus_cdfg_demo` macros; since
-  Phase 2 step 7d also the class-encoded `cus_delay_cls` / `cus_cdfg_demo_cls`.
+  Phase 2 step 7d also the class-encoded `cus_delay_cls` / `cus_cdfg_demo_cls`, and since
+  step 9c `cus_varmul_cls`.
 - `verif/tests/testlist_cvxif.yaml` — testlist entries.
 
 ## 9. Build & run
@@ -290,7 +302,8 @@ cd verif/sim
 python3 cva6.py --testlist=../tests/testlist_cvxif.yaml --test cvxif_cdfg_demo \
     --iss_yaml cva6.yaml --target cv32a65x --iss=$DV_SIMULATORS $DV_OPTS
 # likewise: --test cvxif_delay , --test cvxif_mac , --test cvxif_cdfg_class ,
-#           --test cvxif_cdfg_class_illegal
+#           --test cvxif_cdfg_class_illegal , --test cvxif_cdfg_varmul ,
+#           --test autoisa_direct_ci_varmul
 ```
 
 The whole suite (unit testbench, all directed tests, CSV reports, and the Phase-2 stages:

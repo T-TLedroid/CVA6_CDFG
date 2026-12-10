@@ -89,7 +89,7 @@ make clean
 ### AutoISA Direct-CI (CV-X-IF CDFG engine)
 
 ```bash
-# The one regression command: engine unit TB (332 checks), 9 full-core tests on cv32a65x
+# The one regression command: engine unit TB (664 checks), 9 full-core tests on cv32a65x
 # with CSV reports, and the Phase-2 stages: provider contract self-test, CDFG
 # configuration checks, engine equivalence against the frozen Phase-1 engine, and the
 # timing check (every provider and the engine at most 0.9 of the core multiplier's
@@ -133,7 +133,13 @@ table index from `cdfg_decode()`, and `cdfg_dispatch.sv` starts the provider at 
 (instances generated into `cdfg_prov_bank.sv`). Since step 7c the coprocessor decodes CDFG
 instructions with `cdfg_decode()` alone and answers them from the table; `instr_decoder.sv`
 decodes only the ALU instructions. Since step 7d the class encoding runs through the real
-core too (`<mnemonic>_cls` macros in `cvxif_macros.h`, tests `cvxif_cdfg_class*.S`). Documents:
+core too (`<mnemonic>_cls` macros in `cvxif_macros.h`, tests `cvxif_cdfg_class*.S`). Since
+step 9 the table holds a third CDFG, `varmul` (id 3, `cus_varmul_cls`, `cdfg_prov_varmul.sv`):
+rd = rs1 * rs2 in max(1, bitlen(rs2)) cycles, the first latency that depends on operand data
+(table expression `bitlen(b) if b != 0 else 1`). It was added with a table entry and a provider
+only; `cdfg_engine.sv`, `cdfg_dispatch.sv` and `cvxif_example_coprocessor.sv` did not change.
+Its tests are `cvxif_cdfg_varmul.S` (latency of every job checked against the table) and
+`autoisa_direct_ci_varmul.c`. Documents:
 
 - `AUTOISA_DIRECT_CI_TUTORIAL.md` (spec), `AUTOISA_DIRECT_CI_DESIGN.md`, `AUTOISA_DIRECT_CI_RESULTS.md` — Phase 1
 - `AUTOISA_DIRECT_CI_PHASE2_PLAN.md` — Phase 2 plan and current status (configuration-driven CDFG providers)
