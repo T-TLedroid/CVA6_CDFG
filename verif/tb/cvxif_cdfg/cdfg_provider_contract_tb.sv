@@ -8,21 +8,31 @@
 //
 // +DUT selects the provider (one build serves all):
 //   ref     verif/tb/cvxif_cdfg/cdfg_prov_ref.sv      (default; template provider)
-//   dispatch core/cvxif_example/cdfg_dispatch.sv     (delay, demo and varmul
-//                                                     behind the table-driven
-//                                                     dispatcher)
+//   dispatch core/cvxif_example/cdfg_dispatch.sv     (every provider in the CDFG
+//                                                     table behind the
+//                                                     table-driven dispatcher)
 //   delay   core/cvxif_example/cdfg_prov_delay.sv     (cus_delay)
 //   demo    core/cvxif_example/cdfg_prov_demo.sv      (cus_cdfg_demo)
 //   varmul  core/cvxif_example/cdfg_prov_varmul.sv    (cus_varmul; latency from b)
 // The late-ack and abort-while-done cases matter for the real providers: the
 // engine always acks in the first done cycle, so they are reachable only here.
-// A new provider needs an instance, an entry in the output mux and its
-// reference model in model_latency() / model_result() / model_status().
+//
+// The dispatch run (Phase-2 step 12a) is table-driven: each job is of a table
+// index drawn uniformly over cdfg_cfg_pkg::NbCdfg, with a legal parameter value
+// and operands whose bit length is uniform over 0..XLEN, and its result and
+// latency come from the reference generated from the table (cdfg_ref_pkg).
+// +IDX=<n> restricts it to table index n. It prints one line per index (aborts
+// while running and while done is held, late acks, latencies seen).
+// So a new CDFG needs nothing here: the dispatch run covers it. A standalone
+// +DUT=<provider> run (an instance, an entry in the output mux and a model in
+// model_latency() / model_result() / model_status()) is optional.
 // Every provider module also gets a checker of its own by bind (below), wherever
 // it is instantiated; inside cdfg_dispatch that is the only place where an ack
-// or abort routed to the wrong provider is visible.
+// or abort routed to the wrong provider is visible. A new provider needs its
+// bind here.
 //
-// +NCYC=<cycles> (default 20000).
+// +NCYC=<cycles> (default 20000). +NB_CDFG prints the number of table entries
+// and stops (the self-test script runs one +IDX run per entry).
 //
 // Mutation mode (+VIOL=n, n=1..8) corrupts only the signals the *checker* sees,
 // to prove each rule is actually enforced. In that mode the run must die with
@@ -48,15 +58,23 @@ module cdfg_provider_contract_tb;
   logic rst_n = 1'b0;
   always #5 clk = ~clk;
 
+  localparam int unsigned NB = cdfg_cfg_pkg::NbCdfg;
+
   int unsigned VIOL = 0;
   string       DUT  = "ref";      // +DUT=ref | dispatch | delay | demo | varmul : provider under test
+  int          IDX  = -1;         // +IDX=n: dispatch run of table index n only; -1: every index
   typedef enum int unsigned {D_REF, D_DISPATCH, D_DELAY, D_DEMO, D_VARMUL} dut_e;
   string       MOD;               // module name of the provider under test
   dut_e        sel = D_REF;
   initial begin
+    if ($test$plusargs("NB_CDFG")) begin
+      $display("[provider_contract] NbCdfg=%0d", NB);
+      $finish;
+    end
     void'($value$plusargs("VIOL=%d", VIOL));
     void'($value$plusargs("NCYC=%d", NCYC));
     void'($value$plusargs("DUT=%s", DUT));
+    void'($value$plusargs("IDX=%d", IDX));
     if      (DUT == "ref")      sel = D_REF;
     else if (DUT == "dispatch") sel = D_DISPATCH;
     else if (DUT == "delay")    sel = D_DELAY;
@@ -64,13 +82,30 @@ module cdfg_provider_contract_tb;
     else if (DUT == "varmul")   sel = D_VARMUL;
     else $fatal(1, "unknown +DUT=%s", DUT);
     MOD = (sel == D_DISPATCH) ? "cdfg_dispatch" : {"cdfg_prov_", DUT};
+    if (IDX != -1) begin
+      if (sel != D_DISPATCH) $fatal(1, "+IDX=%0d needs +DUT=dispatch", IDX);
+      if (IDX < 0 || IDX >= int'(NB))
+        $fatal(1, "+IDX=%0d, but the CDFG table has %0d entries", IDX, NB);
+      MOD = $sformatf("cdfg_dispatch idx %0d %s", IDX,
+                      cdfg_cfg_pkg::cdfg_name(cdfg_cfg_pkg::CdfgCfg[IDX].id));
+    end
+    // cdfg_ref_pkg models result and latency only; every status is 0 so far.
+    if (sel == D_DISPATCH)
+      for (int i = 0; i < int'(NB); i++)
+        if (cdfg_cfg_pkg::CdfgCfg[i].status_width != 0)
+          $fatal(1, "CDFG %s has a status; the dispatch run has no status model for it",
+                 cdfg_cfg_pkg::cdfg_name(cdfg_cfg_pkg::CdfgCfg[i].id));
   end
 
   // ---- engine-side drive (changes on negedge, sampled on posedge) ----------
   logic                 start, abort, ack;
   logic [2:0][XLEN-1:0] operands;
   logic [2:0]           params;
-  cvxif_instr_pkg::opcode_t opcode;   // cdfg_dispatch only, picks the job kind
+  // One random bit per cycle for the dispatch run's job draw (below). Until step
+  // 12a it was the job kind (an opcode); the draw stays where it was, so every
+  // other run keeps the random stream of its committed statistics line. It must
+  // be read: Verilator drops the draw of a variable that nothing reads.
+  logic                 dx_coin;
   // varmul's latency is bitlen(rs2), and a uniform 32-bit rs2 almost always has
   // 31 or 32 bits. varmul is shown rs2 cut to a bit length uniform over 0..XLEN,
   // taken from rs3 (which varmul ignores), so its shortest (1) and long (>= 16)
@@ -86,22 +121,48 @@ module cdfg_provider_contract_tb;
     else operands_vm[1] = (operands[1] & ({XLEN{1'b1}} >> (XLEN - vm_bits)))
                         | (XLEN'(1) << (vm_bits - 1));
   end
-  // cdfg_dispatch only: the kind of job, and so the table index it starts.
-  // opcode's draw splits delay from the rest; rs3's parity splits the rest
-  // between demo and varmul (parity fixes no single bit of demo's rs3, and is
-  // practically independent of vm_bits). Combinational, for the reason above.
-  // A varmul job is shown operands_vm, as in the varmul run.
-  typedef enum logic [1:0] {K_DELAY, K_DEMO, K_VARMUL} kind_e;
-  kind_e                    kind;
-  cdfg_cfg_pkg::cdfg_idx_t  idx;
-  logic [2:0][XLEN-1:0]     operands_x;
-  assign kind = (opcode == cvxif_instr_pkg::DELAY) ? K_DELAY
-              : (^operands[2])                     ? K_VARMUL
-              :                                      K_DEMO;
-  assign idx  = (kind == K_DELAY) ? cdfg_cfg_pkg::cdfg_idx_t'(cdfg_cfg_pkg::CDFG_IDX_DELAY)
-              : (kind == K_DEMO)  ? cdfg_cfg_pkg::cdfg_idx_t'(cdfg_cfg_pkg::CDFG_IDX_CDFG_DEMO)
-              :                     cdfg_cfg_pkg::cdfg_idx_t'(cdfg_cfg_pkg::CDFG_IDX_VARMUL);
-  assign operands_x = (kind == K_VARMUL) ? operands_vm : operands;
+  // cdfg_dispatch only: the job of this cycle, from the table (step 12a).
+  // The table index (uniform over the table, or +IDX), one of the index's legal
+  // parameter values (cdfg_ref_pkg), and each operand cut to a bit length
+  // uniform over 0..XLEN, as for varmul above. The choices come from a hash of
+  // a cycle counter and dx_coin, not from a new $urandom, for the reason above;
+  // the operand bits are still the negedge block's, so they change in every
+  // cycle and a provider that fails to latch them is caught. The counter
+  // advances at the posedge, so the job is stable from the negedge drive to
+  // the posedge sample.
+  logic [31:0]               dx_cnt_q;
+  logic [31:0]               dx_h [5];
+  int unsigned               dx_ix, dx_nk;
+  cdfg_cfg_pkg::cdfg_idx_t   idx;
+  cdfg_cfg_pkg::cdfg_param_t params_x;
+  logic [2:0][XLEN-1:0]      operands_x;
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) dx_cnt_q <= '0;
+    else        dx_cnt_q <= dx_cnt_q + 32'd1;
+  end
+  // An integer hash with good mixing in every bit ("lowbias32").
+  function automatic logic [31:0] dx_hash(input logic [31:0] x);
+    x = x ^ (x >> 16);
+    x = x * 32'h7FEB_352D;
+    x = x ^ (x >> 15);
+    x = x * 32'h846C_A68B;
+    return x ^ (x >> 16);
+  endfunction
+  // v cut to a bit length drawn from h: 0..XLEN, uniform.
+  function automatic logic [XLEN-1:0] dx_cut(input logic [XLEN-1:0] v, input logic [31:0] h);
+    int unsigned bl;
+    bl = (h >> 8) % (XLEN + 1);
+    if (bl == 0) return '0;
+    return (v & ({XLEN{1'b1}} >> (XLEN - bl))) | (XLEN'(1) << (bl - 1));
+  endfunction
+  always_comb begin
+    for (int i = 0; i < 5; i++) dx_h[i] = dx_hash({dx_cnt_q[27:0], dx_coin, 3'(i)});
+    dx_ix = (IDX >= 0) ? int'(IDX) : (dx_h[0] >> 8) % NB;
+    dx_nk = cdfg_ref_pkg::cdfg_nb_param_vals(dx_ix);
+    params_x = cdfg_ref_pkg::cdfg_param_val(dx_ix, (dx_nk == 0) ? 0 : (dx_h[1] >> 8) % dx_nk);
+    for (int s = 0; s < 3; s++) operands_x[s] = dx_cut(operands[s], dx_h[2 + s]);
+  end
+  assign idx = cdfg_cfg_pkg::cdfg_idx_t'(dx_ix);
   // ---- provider outputs ----------------------------------------------------
   logic                 idle, done, status;
   logic [XLEN-1:0]      result;
@@ -125,10 +186,12 @@ module cdfg_provider_contract_tb;
     .idle_o(r_idle), .done_o(r_done), .result_o(r_result), .status_o(r_status)
   );
 
-  cdfg_dispatch #(.XLEN(XLEN), .PARAM_W(3), .STATUS_W(1)) dut_dispatch (
+  // The engine's widths (cdfg_engine.sv): the whole parameter field.
+  cdfg_dispatch #(.XLEN(XLEN), .PARAM_W(cdfg_cfg_pkg::CdfgParamWidth),
+                  .STATUS_W(cdfg_cfg_pkg::CdfgStatusWidth)) dut_dispatch (
     .clk_i(clk), .rst_ni(rst_n),
     .start_i(start && is_dispatch), .abort_i(abort && is_dispatch), .ack_i(ack && is_dispatch),
-    .idx_i(idx), .operands_i(operands_x), .params_i(params),
+    .idx_i(idx), .operands_i(operands_x), .params_i(params_x),
     .idle_o(x_idle), .done_o(x_done), .result_o(x_result), .status_o(x_status)
   );
 
@@ -168,8 +231,8 @@ module cdfg_provider_contract_tb;
   // cdfg_prov_demo    : CDFG_DEMO.
   // cdfg_prov_varmul  : VARMUL, rs1 * rs2 in max(1, bitlen(rs2)) cycles (the
   //                     table's "bitlen(b) if b != 0 else 1").
-  // cdfg_dispatch     : DELAY, CDFG_DEMO or VARMUL, whichever the job kind of its
-  //                     start cycle selects.
+  // cdfg_dispatch     : the table's reference and latency of the job's index,
+  //                     generated into cdfg_ref_pkg (decision 18); status 0.
   // Number of significant bits of v (0 for v = 0), as bitlen() in the table.
   function automatic int unsigned bitlen(input logic [XLEN-1:0] v);
     for (int i = XLEN - 1; i >= 0; i--) if (v[i]) return i + 1;
@@ -179,21 +242,28 @@ module cdfg_provider_contract_tb;
     logic [5:0]  per;
     int unsigned stage;
     if (is_ref) return int'(operands[0][3:0]) + 1;
-    if (is_varmul || (is_dispatch && kind == K_VARMUL))
-      return (operands_vm[1] == '0) ? 1 : bitlen(operands_vm[1]);
+    // The generator bounds every latency to 1..65535 cycles.
+    if (is_dispatch)
+      return int'(cdfg_ref_pkg::cdfg_ref_latency(dx_ix, 64'(operands_x[0]), 64'(operands_x[1]),
+                                                 64'(operands_x[2]), params_x, XLEN));
+    if (is_varmul) return (operands_vm[1] == '0) ? 1 : bitlen(operands_vm[1]);
     per   = 6'd1 << params[2:0];
     stage = (per == 6'd0) ? 1 : int'(per);
-    if (is_delay || (is_dispatch && kind == K_DELAY)) return stage;
+    if (is_delay) return stage;
     return 3 * stage;
   endfunction
-  // Shortest latency the provider can have: its coverage floor counts jobs there.
+  // Shortest latency the provider can have: its coverage floor counts jobs there
+  // (not for the dispatch run, whose floors are per table index).
   function automatic int unsigned min_latency();
     return is_demo ? 3 : 1;
   endfunction
   function automatic logic [XLEN-1:0] model_result();
     if (is_ref) return params[0] ? (operands[0] + operands[1]) : (operands[0] ^ operands[1]);
-    if (is_varmul || (is_dispatch && kind == K_VARMUL)) return operands_vm[0] * operands_vm[1];
-    if (is_delay || (is_dispatch && kind == K_DELAY)) return operands[0];
+    if (is_dispatch)
+      return XLEN'(cdfg_ref_pkg::cdfg_ref_result(dx_ix, 64'(operands_x[0]), 64'(operands_x[1]),
+                                                 64'(operands_x[2]), params_x, XLEN));
+    if (is_varmul) return operands_vm[0] * operands_vm[1];
+    if (is_delay) return operands[0];
     return ((operands[0] * operands[1]) + operands[2]) ^ (operands[0] + operands[2]);
   endfunction
   function automatic logic model_status();
@@ -293,7 +363,7 @@ module cdfg_provider_contract_tb;
     operands[1] = $urandom;
     operands[2] = $urandom;
     params      = $urandom;
-    opcode      = $urandom_range(0, 1) ? cvxif_instr_pkg::DELAY : cvxif_instr_pkg::CDFG_DEMO;
+    dx_coin     = $urandom_range(0, 1) ? 1'b1 : 1'b0;
   end
 
   // ---- scoreboard -----------------------------------------------------------
@@ -306,7 +376,19 @@ module cdfg_provider_contract_tb;
   int unsigned n_start, n_ack, n_abort_run, n_abort_held, n_abort_idle;
   int unsigned n_late_ack, n_latmin, n_lat16, n_hold_max;
 
+  // Dispatch run, per table index, counted against the index the job started
+  // with (job_ix; the drawn index changes every cycle).
+  int unsigned job_ix;
+  int unsigned pi_start [NB], pi_ack [NB], pi_late_ack [NB];
+  int unsigned pi_abort_run [NB], pi_abort_held [NB];
+  int unsigned pi_long [NB];                      // jobs done after 2 or more cycles
+  int unsigned pi_lat_lo [NB], pi_lat_hi [NB], pi_lat_n [NB];
+  bit          lat_seen [int unsigned];           // index * 65536 + latency
+
   function automatic void sb_fail(input string msg);
+    if (is_dispatch)
+      msg = $sformatf("%s (job of idx %0d %s)", msg, job_ix,
+                      cdfg_cfg_pkg::cdfg_name(cdfg_cfg_pkg::CdfgCfg[job_ix].id));
     $fatal(1, "SCOREBOARD FAIL cyc=%0d: %s", sb_cyc, msg);
   endfunction
 
@@ -316,6 +398,12 @@ module cdfg_provider_contract_tb;
       job_act = 0; seen_done = 0;
       n_start = 0; n_ack = 0; n_abort_run = 0; n_abort_held = 0; n_abort_idle = 0;
       n_late_ack = 0; n_latmin = 0; n_lat16 = 0; n_hold_max = 0;
+      job_ix = 0;
+      for (int i = 0; i < int'(NB); i++) begin
+        pi_start[i] = 0; pi_ack[i] = 0; pi_late_ack[i] = 0;
+        pi_abort_run[i] = 0; pi_abort_held[i] = 0; pi_long[i] = 0;
+        pi_lat_lo[i] = '1; pi_lat_hi[i] = 0; pi_lat_n[i] = 0;
+      end
     end else begin
       sb_cyc = sb_cyc + 1;
 
@@ -325,6 +413,10 @@ module cdfg_provider_contract_tb;
         exp_res   = model_result();
         exp_st    = model_status();
         n_start++;
+        if (is_dispatch) begin
+          job_ix = dx_ix;
+          pi_start[job_ix]++;
+        end
       end else if (job_act) begin
         if (done) begin
           if (!seen_done) begin
@@ -333,6 +425,15 @@ module cdfg_provider_contract_tb;
               sb_fail($sformatf("latency %0d, expected %0d", sb_cyc - start_cyc, exp_lat));
             if (exp_lat == min_latency()) n_latmin++;
             if (exp_lat >= 16) n_lat16++;
+            if (is_dispatch) begin
+              if (exp_lat >= 2) pi_long[job_ix]++;
+              if (exp_lat < pi_lat_lo[job_ix]) pi_lat_lo[job_ix] = exp_lat;
+              if (exp_lat > pi_lat_hi[job_ix]) pi_lat_hi[job_ix] = exp_lat;
+              if (!lat_seen.exists(job_ix * 65536 + exp_lat)) begin
+                lat_seen[job_ix * 65536 + exp_lat] = 1'b1;
+                pi_lat_n[job_ix]++;
+              end
+            end
           end
           if (result !== exp_res || status !== exp_st)
             sb_fail($sformatf("result/status %h/%b, expected %h/%b",
@@ -348,12 +449,20 @@ module cdfg_provider_contract_tb;
         n_ack++;
         if (held_q != 0) n_late_ack++;
         if (!job_act || !seen_done) sb_fail("ack without a completed job");
+        if (is_dispatch) begin
+          pi_ack[job_ix]++;
+          if (held_q != 0) pi_late_ack[job_ix]++;
+        end
         job_act = 0;
       end
       if (abort) begin
         if (!job_act)        n_abort_idle++;
         else if (done)       n_abort_held++;
         else                 n_abort_run++;
+        if (is_dispatch && job_act) begin
+          if (done) pi_abort_held[job_ix]++;
+          else      pi_abort_run[job_ix]++;
+        end
         job_act = 0;
       end
 
@@ -364,7 +473,7 @@ module cdfg_provider_contract_tb;
   // ---- run control ----------------------------------------------------------
   initial begin
     start = 0; abort = 0; ack = 0; operands = '0; params = '0;
-    opcode = cvxif_instr_pkg::DELAY;
+    dx_coin = 1'b0;
     repeat (4) @(posedge clk);
     rst_n = 1'b1;
     repeat (NCYC) @(posedge clk);
@@ -373,16 +482,45 @@ module cdfg_provider_contract_tb;
       $fatal(1, "MUTATION NOT DETECTED (VIOL=%0d)", VIOL);
 
     // Coverage floor: the legal run must actually have exercised the corners.
+    // The dispatch run's latencies depend on the table, so its latmin / lat16
+    // floors are replaced by the per-index floors below.
     if (n_start < 500 || n_ack < 200 || n_abort_run < 10 || n_abort_held < 10 ||
-        n_abort_idle < 10 || n_late_ack < 50 || n_latmin < 5 || n_lat16 < 5 ||
-        n_hold_max < 4)
+        n_abort_idle < 10 || n_late_ack < 50 || n_hold_max < 4 ||
+        (!is_dispatch && (n_latmin < 5 || n_lat16 < 5)))
       $fatal(1, "COVERAGE FAIL: start=%0d ack=%0d abort(run/held/idle)=%0d/%0d/%0d late_ack=%0d latmin=%0d lat16=%0d hold_max=%0d",
              n_start, n_ack, n_abort_run, n_abort_held, n_abort_idle,
              n_late_ack, n_latmin, n_lat16, n_hold_max);
 
-    $display("[provider_contract] %s: start=%0d ack=%0d abort(run/held/idle)=%0d/%0d/%0d late_ack=%0d latmin=%0d lat16+=%0d hold_max=%0d",
-             MOD, n_start, n_ack, n_abort_run, n_abort_held, n_abort_idle,
-             n_late_ack, n_latmin, n_lat16, n_hold_max);
+    if (!is_dispatch)
+      $display("[provider_contract] %s: start=%0d ack=%0d abort(run/held/idle)=%0d/%0d/%0d late_ack=%0d latmin=%0d lat16+=%0d hold_max=%0d",
+               MOD, n_start, n_ack, n_abort_run, n_abort_held, n_abort_idle,
+               n_late_ack, n_latmin, n_lat16, n_hold_max);
+    else
+      $display("[provider_contract] %s: start=%0d ack=%0d abort(run/held/idle)=%0d/%0d/%0d late_ack=%0d hold_max=%0d",
+               MOD, n_start, n_ack, n_abort_run, n_abort_held, n_abort_idle,
+               n_late_ack, n_hold_max);
+
+    // Dispatch run: every index it draws needs jobs acked, acked late and
+    // aborted while done is held, and aborted while running if any of its jobs
+    // ran 2 or more cycles (a 1-cycle job is done the cycle after its start).
+    // The floors are low on purpose (today's runs give 10-40 times more): a
+    // CDFG with long jobs completes few of them, since the driver aborts a
+    // running job in 4% of its cycles. The latencies are reported, not checked
+    // here: the unit testbench checks every legal parameter value with corner
+    // operands against the table.
+    if (is_dispatch)
+      for (int i = 0; i < int'(NB); i++) begin
+        if (IDX >= 0 && i != IDX) continue;
+        $display("[provider_contract]   idx %0d %-9s start=%0d ack=%0d abort(run/held)=%0d/%0d late_ack=%0d latency %0d..%0d (%0d distinct)",
+                 i, cdfg_cfg_pkg::cdfg_name(cdfg_cfg_pkg::CdfgCfg[i].id), pi_start[i], pi_ack[i],
+                 pi_abort_run[i], pi_abort_held[i], pi_late_ack[i], pi_lat_lo[i], pi_lat_hi[i],
+                 pi_lat_n[i]);
+        if (pi_start[i] < 200 || pi_ack[i] < 50 || pi_late_ack[i] < 25 ||
+            pi_abort_held[i] < 10 || (pi_long[i] > 0 && pi_abort_run[i] < 10))
+          $fatal(1, "COVERAGE FAIL: idx %0d start=%0d ack=%0d late_ack=%0d abort(run/held)=%0d/%0d (jobs of 2+ cycles: %0d)",
+                 i, pi_start[i], pi_ack[i], pi_late_ack[i], pi_abort_run[i], pi_abort_held[i],
+                 pi_long[i]);
+      end
     $display("[provider_contract] PASS (%s, %0d cycles, rules C1-C6 clean)", MOD, NCYC);
     $finish;
   end

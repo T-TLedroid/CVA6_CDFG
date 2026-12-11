@@ -14,6 +14,11 @@
 #                   scoreboard of its result and exact latency -> must PASS. Each
 #                   provider module also carries a bound checker, so the
 #                   dispatcher's routing is checked too.
+#   4. every table index : the dispatch run restricted to one CDFG (+IDX=n),
+#                   once per entry of the CDFG table, as the build reports it
+#                   (+NB_CDFG). The dispatch runs take each job's result and
+#                   latency from cdfg_ref_pkg, generated from the table, so a
+#                   new CDFG is covered here without a change (Phase-2 step 12a).
 #
 # Builds into $CDFG_PROV_OBJDIR (default tools/cdfg_provider_contract_obj, which
 # is git-ignored). Exit status 0 only if everything behaves as described.
@@ -40,6 +45,7 @@ rm -rf "$OBJDIR"
 if ! "$VL" --binary --timing -fno-split -Mdir "$OBJDIR" --top-module cdfg_provider_contract_tb \
      "$REPO/core/cvxif_example/include/cvxif_instr_pkg.sv" \
      "$REPO/core/cvxif_example/include/cdfg_cfg_pkg.sv" \
+     "$TBDIR/cdfg_ref_pkg.sv" \
      "$TBDIR/cdfg_provider_checker.sv" "$TBDIR/cdfg_prov_ref.sv" \
      "$REPO/core/cvxif_example/cdfg_prov_delay.sv" \
      "$REPO/core/cvxif_example/cdfg_prov_demo.sv" \
@@ -55,14 +61,16 @@ BIN="$OBJDIR/Vcdfg_provider_contract_tb"
 
 rc=0
 
-# legal_run <dut> <cycles>  (<dut> as for +DUT: ref, delay, demo, dispatch, varmul)
+# legal_run <dut> <cycles> [plusargs...]  (<dut> as for +DUT: ref, delay, demo,
+# dispatch, varmul; e.g. +IDX=n for dispatch)
 legal_run() {
-  local out
-  if out="$("$BIN" +VIOL=0 +DUT="$1" +NCYC="$2" 2>&1)" \
+  local dut="$1" ncyc="$2" out
+  shift 2
+  if out="$("$BIN" +VIOL=0 +DUT="$dut" +NCYC="$ncyc" "$@" 2>&1)" \
        && grep -q "provider_contract\] PASS (" <<<"$out"; then
     grep "provider_contract\]" <<<"$out"
   else
-    echo "FAILED: legal run of +DUT=$1"; echo "$out" | tail -15; rc=1
+    echo "FAILED: legal run of +DUT=$dut $*"; echo "$out" | tail -15; rc=1
   fi
 }
 
@@ -88,6 +96,14 @@ legal_run delay 200000
 legal_run demo 200000
 legal_run dispatch 200000
 legal_run varmul 200000
+
+echo "--- legal run, the dispatcher for each table index ---"
+nb="$("$BIN" +NB_CDFG 2>&1 | sed -n 's/.*\[provider_contract\] NbCdfg=\([0-9][0-9]*\).*/\1/p')"
+if [ -z "$nb" ] || [ "$nb" -lt 1 ]; then
+  echo "FAILED: cannot read the number of CDFG table entries (+NB_CDFG)"; rc=1
+else
+  for ((i = 0; i < nb; i++)); do legal_run dispatch 50000 +IDX="$i"; done
+fi
 
 if [ $rc -eq 0 ]; then echo "=== provider contract self-test: PASS ==="; else echo "=== provider contract self-test: FAIL ==="; fi
 exit $rc
