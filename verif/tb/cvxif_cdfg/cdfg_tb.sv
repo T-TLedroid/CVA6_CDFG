@@ -13,7 +13,15 @@
 // run cus_varmul, whose latency depends on rs2, through the same engine: its
 // result and its engine latency (measured below) against a reference, kill while
 // running and in the done cycle, result backpressure, a mixed queue and 132
-// randomized vectors.
+// randomized vectors. Sections 1-17 stay as they are (Phase-2 decision 20); a
+// subtotal line after section 17 reports their checks.
+//
+// Section 18 (Phase-2 step 11c) runs the protocol matrix for every CDFG in the
+// table, with the reference and latency generated from it (cdfg_ref_pkg): every
+// legal parameter value with corner operands, kill queued / running / in the
+// done cycle / buffered (each confirmed by the kill-state monitor), result
+// backpressure 1/2/4/8, queue-full, the commit gate and 100 randomized jobs.
+// A new CDFG needs no change here.
 //
 // clk and rst_n are driven from C++ (cdfg_tb_main.cpp); stimulus runs in this
 // initial block via @(posedge clk) under Verilator --timing.
@@ -206,6 +214,48 @@ module cdfg_tb (
     end
   end
 
+  // ---- kill-state monitor (step 11c) ----
+  // kill_state[jid]: where the job was in the engine at the posedge that sampled
+  // its kill. KS_HELD (done, but no longer in its first done cycle, while in the
+  // engine slot) cannot happen: a job starts only when the result buffer is free
+  // and only the engine slot fills it, so the slot is acked in its first done
+  // cycle. n_done_held counts every cycle with a held done, killed or not; it
+  // must stay 0. n_kill[s] counts kills per state.
+  localparam int unsigned KS_NONE = 0, KS_QUEUED = 1, KS_RUNNING = 2, KS_DONE = 3,
+                          KS_BUFFERED = 4, KS_HELD = 5;
+  logic [2:0]  kill_state [NID];
+  int unsigned n_kill [6];
+  int unsigned n_done_held;
+  logic        kill_now;
+  assign kill_now = commit_valid && commit.commit_kill;
+
+  always_ff @(posedge clk) begin
+    if (!rst_n) begin
+      kill_state  <= '{default: 3'(KS_NONE)};
+      n_kill      <= '{default: 0};
+      n_done_held <= 0;
+    end else begin
+      if (dut.eng_q.valid && dut.prov_done && mon_done_seen) n_done_held <= n_done_held + 1;
+      if (captured) kill_state[id] <= 3'(KS_NONE);
+      if (kill_now) begin
+        if ((dut.q0_q.valid && dut.q0_q.id == commit.id) ||
+            (dut.q1_q.valid && dut.q1_q.id == commit.id)) begin
+          kill_state[commit.id] <= 3'(KS_QUEUED);   n_kill[KS_QUEUED] <= n_kill[KS_QUEUED] + 1;
+        end else if (dut.eng_q.valid && dut.eng_q.id == commit.id && !dut.prov_done) begin
+          kill_state[commit.id] <= 3'(KS_RUNNING);  n_kill[KS_RUNNING] <= n_kill[KS_RUNNING] + 1;
+        end else if (dut.eng_q.valid && dut.eng_q.id == commit.id && !mon_done_seen) begin
+          kill_state[commit.id] <= 3'(KS_DONE);     n_kill[KS_DONE] <= n_kill[KS_DONE] + 1;
+        end else if (dut.eng_q.valid && dut.eng_q.id == commit.id) begin
+          kill_state[commit.id] <= 3'(KS_HELD);     n_kill[KS_HELD] <= n_kill[KS_HELD] + 1;
+        end else if (dut.rbuf_q.valid && dut.rbuf_q.id == commit.id) begin
+          kill_state[commit.id] <= 3'(KS_BUFFERED); n_kill[KS_BUFFERED] <= n_kill[KS_BUFFERED] + 1;
+        end else begin
+          n_kill[KS_NONE] <= n_kill[KS_NONE] + 1;
+        end
+      end
+    end
+  end
+
   // ---- accounting ----
   int n_pass, n_fail;
   string cur_test;
@@ -380,6 +430,311 @@ module cdfg_tb (
             $sformatf("%s: a=0x%0h b=0x%0h engine_lat %0d, expected %0d",
                       what, a, b, meas_lat[j], vm_lat(b)));
     end
+  endtask
+
+  // ---- table-driven matrix (step 11c) ----
+  // Every CDFG in cdfg_cfg_pkg, with the reference and latency generated from
+  // the table (cdfg_ref_pkg, decision 18), so a new CDFG needs no case here.
+  typedef struct packed {
+    logic [31:0]               a, b, c;
+    cdfg_cfg_pkg::cdfg_param_t prm;
+  } mjob_t;
+
+  logic [31:0] mx_seed;   // written only by the test sequence
+
+  function automatic logic [31:0] mx_rand();
+    mx_seed = mx_seed * 32'd1664525 + 32'd1013904223;
+    return mx_seed;
+  endfunction
+
+  // A value whose bit length is uniform over 0..32.
+  function automatic logic [31:0] mx_bl_draw();
+    int unsigned bl;
+    logic [63:0] r;
+    bl = (mx_rand() >> 16) % 33;
+    r  = 64'(mx_rand());
+    if (bl == 0) return 32'h0;
+    return 32'((r & ((64'd1 << bl) - 1)) | (64'd1 << (bl - 1)));
+  endfunction
+
+  function automatic logic [31:0] mx_ref(input int unsigned ix, input mjob_t jb);
+    return 32'(cdfg_ref_pkg::cdfg_ref_result(ix, 64'(jb.a), 64'(jb.b), 64'(jb.c), jb.prm, 32));
+  endfunction
+
+  function automatic int mx_lat(input int unsigned ix, input mjob_t jb);
+    return int'(cdfg_ref_pkg::cdfg_ref_latency(ix, 64'(jb.a), 64'(jb.b), 64'(jb.c), jb.prm, 32));
+  endfunction
+
+  function automatic logic [31:0] mx_corner(input int unsigned p);
+    case (p)
+      0:       return 32'h0;
+      1:       return 32'h1;
+      2:       return 32'hFFFF_FFFF;
+      default: return 32'h8000_0000;
+    endcase
+  endfunction
+
+  // Corner job m (0..63) with the k-th legal parameter value: register slot s
+  // takes corner (m >> 2s) & 3 if the CDFG reads it, noise otherwise. Returns 0
+  // (no job) when m puts a corner other than 0 on a slot the CDFG does not read.
+  function automatic logic mx_corner_job(input int unsigned ix, k, m,
+                                         input logic [31:0] noise, output mjob_t jb);
+    logic [2:0]  rr;
+    logic [31:0] v [3];
+    int unsigned p;
+    rr = cdfg_cfg_pkg::CdfgCfg[ix].register_read;
+    jb = '0;
+    for (int s = 0; s < 3; s++) begin
+      p = (m >> (2 * s)) & 3;
+      if (!rr[s] && p != 0) return 1'b0;
+      v[s] = rr[s] ? mx_corner(p) : noise;
+    end
+    jb.a = v[0]; jb.b = v[1]; jb.c = v[2];
+    jb.prm = cdfg_ref_pkg::cdfg_param_val(ix, k);
+    return 1'b1;
+  endfunction
+
+  // A random job: a legal parameter value, operands with bit length uniform.
+  function automatic mjob_t mx_rand_job(input int unsigned ix);
+    mjob_t jb;
+    jb.prm = cdfg_ref_pkg::cdfg_param_val(ix, (mx_rand() >> 8) % cdfg_ref_pkg::cdfg_nb_param_vals(ix));
+    jb.a = mx_bl_draw(); jb.b = mx_bl_draw(); jb.c = mx_bl_draw();
+    return jb;
+  endfunction
+
+  // Issue one job of table index ix, with or without the paired commit.
+  task automatic mx_issue(input int unsigned ix, input mjob_t jb, input logic with_commit,
+                          output id_t jid);
+    @(negedge clk);
+    while (!queue_free) @(negedge clk);
+    jid                = take_id();
+    issue_valid        = 1'b1;
+    by_idx             = 1'b1;
+    idx_ov             = cdfg_cfg_pkg::cdfg_idx_t'(ix);
+    param_ov           = jb.prm;
+    hartid             = '0;
+    id                 = jid;
+    rd                 = 5'(10 + ix);
+    registers[0]       = jb.a; registers[1] = jb.b; registers[2] = jb.c;
+    commit_valid       = with_commit;
+    commit.hartid      = '0;
+    commit.id          = jid;
+    commit.commit_kill = 1'b0;
+    @(posedge clk);
+    @(negedge clk);
+    issue_valid  = 1'b0;
+    commit_valid = 1'b0;
+    by_idx       = 1'b0;
+  endtask
+
+  // Wait for jid's result; check it and its engine latency against the table.
+  task automatic mx_expect(input int unsigned ix, input mjob_t jb, input id_t jid,
+                           input string what);
+    expect_result(jid, mx_ref(ix, jb));
+    check(meas_lat[jid] == mx_lat(ix, jb),
+          $sformatf("%s: jid=%0d a=0x%0h b=0x%0h c=0x%0h param=0x%0h engine_lat %0d, expected %0d",
+                    what, jid, jb.a, jb.b, jb.c, jb.prm, meas_lat[jid], mx_lat(ix, jb)));
+  endtask
+
+  // One functional job (after a kill: the provider is usable again).
+  task automatic mx_one(input int unsigned ix, input mjob_t jb, input string what);
+    id_t j;
+    mx_issue(ix, jb, 1'b1, j);
+    mx_expect(ix, jb, j, what);
+  endtask
+
+  function automatic string ks_name(input logic [2:0] s);
+    case (s)
+      3'(KS_QUEUED):   return "queued";
+      3'(KS_RUNNING):  return "running";
+      3'(KS_DONE):     return "done cycle";
+      3'(KS_BUFFERED): return "buffered";
+      3'(KS_HELD):     return "held in the engine slot";
+      default:         return "not in the engine";
+    endcase
+  endfunction
+
+  task automatic mx_kill_check(input id_t jid, input int unsigned want);
+    do_kill(jid);
+    check(kill_state[jid] == 3'(want),
+          $sformatf("jid=%0d killed %s, intended %s", jid, ks_name(kill_state[jid]),
+                    ks_name(3'(want))));
+  endtask
+
+  int unsigned mx_na;   // kill-while-running cases not reachable (latency < 3)
+
+  // The protocol matrix for table index ix.
+  task automatic mx_cdfg(input int unsigned ix);
+    string       nm;
+    int unsigned np, nfunc, kq, kr, kd, kb, k0;
+    int          lmin, lmax, l;
+    mjob_t       jb, jmin, jmax;
+    mjob_t       jq [3];
+    id_t         j, jx, jblk, j4;
+    id_t         jfull [3];
+    logic [31:0] d0;
+    int          tc0;
+    int          widths [4];
+    nm = cdfg_cfg_pkg::cdfg_name(cdfg_cfg_pkg::CdfgCfg[ix].id);
+    np = cdfg_ref_pkg::cdfg_nb_param_vals(ix);
+    kq = n_kill[KS_QUEUED]; kr = n_kill[KS_RUNNING]; kd = n_kill[KS_DONE];
+    kb = n_kill[KS_BUFFERED];
+    widths[0] = 1; widths[1] = 2; widths[2] = 4; widths[3] = 8;
+
+    // The shortest and the longest job over the legal parameters x corners.
+    lmin = 32'h7FFF_FFFF; lmax = 0; jmin = '0; jmax = '0;
+    for (int unsigned k = 0; k < np; k++)
+      for (int unsigned m = 0; m < 64; m++)
+        if (mx_corner_job(ix, k, m, 32'h0, jb)) begin
+          l = mx_lat(ix, jb);
+          if (l < lmin) begin lmin = l; jmin = jb; end
+          if (l > lmax) begin lmax = l; jmax = jb; end
+        end
+
+    // 1. functional: every legal parameter value x corner operands
+    cur_test = {"matrix_", nm, "_functional"};
+    tick(5); set_rdy(1);
+    nfunc = 0;
+    for (int unsigned k = 0; k < np; k++)
+      for (int unsigned m = 0; m < 64; m++)
+        if (mx_corner_job(ix, k, m, mx_rand(), jb)) begin
+          mx_one(ix, jb, "functional");
+          nfunc++;
+        end
+
+    // 2. kill queued: a blocker fills the result buffer (result_ready low), so
+    //    the job stays in the queue whatever its latency.
+    cur_test = {"matrix_", nm, "_kill_queued"};
+    tick(5); set_rdy(0);
+    mx_issue(ix, jmin, 1'b1, jblk);
+    wait (result_valid == 1'b1);
+    @(posedge clk);
+    mx_issue(ix, jmax, 1'b1, jx);
+    mx_kill_check(jx, KS_QUEUED);
+    set_rdy(1);
+    expect_result(jblk, mx_ref(ix, jmin));
+    expect_no_result(jx, lmax + 10);
+    mx_one(ix, jmax, "after kill queued");
+
+    // 3. kill running: the longest job, killed halfway
+    cur_test = {"matrix_", nm, "_kill_running"};
+    tick(5); set_rdy(1);
+    if (lmax >= 3) begin
+      mx_issue(ix, jmax, 1'b1, jx);
+      tick(lmax / 2);
+      mx_kill_check(jx, KS_RUNNING);
+      expect_no_result(jx, lmax + 10);
+      mx_one(ix, jmax, "after kill running");
+    end else begin
+      mx_na++;
+      $display("[cdfg_tb] matrix %s: kill while running N/A (longest job %0d cycles, needs 3)",
+               nm, lmax);
+    end
+
+    // 4. kill in the done cycle (the race; the kill wins), shortest and longest job.
+    //    The kill is sampled lat + 1 posedges after the issue: one to dispatch,
+    //    lat to done (as in sections 9 and 14).
+    for (int t = 0; t < 2; t++) begin
+      cur_test = {"matrix_", nm, t == 0 ? "_kill_done_race_min" : "_kill_done_race_max"};
+      jb = (t == 0) ? jmin : jmax;
+      l  = (t == 0) ? lmin : lmax;
+      tick(5); set_rdy(1); k0 = n_kill_on_done;
+      mx_issue(ix, jb, 1'b1, jx);
+      tick(l);
+      mx_kill_check(jx, KS_DONE);
+      check(n_kill_on_done == k0 + 1, "the kill was sampled in the done cycle");
+      expect_no_result(jx, l + 10);
+      mx_one(ix, jb, "after kill in the done cycle");
+    end
+
+    // 5. kill buffered: done, held in the result buffer by result_ready low
+    cur_test = {"matrix_", nm, "_kill_buffered"};
+    tick(5); set_rdy(0);
+    mx_issue(ix, jmin, 1'b1, jx);
+    wait (result_valid == 1'b1);
+    @(posedge clk);
+    mx_kill_check(jx, KS_BUFFERED);
+    set_rdy(1);
+    expect_no_result(jx, 20);
+    mx_one(ix, jmin, "after kill buffered");
+    // 6. (after each kill above, mx_one: the provider is usable again)
+
+    // 7. result backpressure 1/2/4/8
+    cur_test = {"matrix_", nm, "_backpressure"};
+    tick(5); set_rdy(1);
+    foreach (widths[w]) begin
+      jb = mx_rand_job(ix);
+      set_rdy(0);
+      mx_issue(ix, jb, 1'b1, j);
+      wait (result_valid == 1'b1);
+      @(posedge clk);
+      d0 = result_data;
+      check(d0 == mx_ref(ix, jb), $sformatf("buffered result 0x%0h, expected 0x%0h (hold %0d)",
+                                             d0, mx_ref(ix, jb), widths[w]));
+      for (int k = 0; k < widths[w]; k++) begin
+        @(posedge clk);
+        check(result_valid == 1'b1, $sformatf("result_valid held (hold %0d)", widths[w]));
+        check(result_data == d0, $sformatf("result_data stable (hold %0d)", widths[w]));
+      end
+      tc0 = transfer_count;
+      set_rdy(1);
+      @(posedge clk);
+      @(negedge clk);
+      check(transfer_count == tc0 + 1,
+            $sformatf("exactly one transfer on release (hold %0d)", widths[w]));
+      check(seen[j] && seen_data[j] == mx_ref(ix, jb), "result recorded after release");
+      check(meas_lat[j] == mx_lat(ix, jb),
+            $sformatf("engine_lat %0d under backpressure, expected %0d", meas_lat[j], mx_lat(ix, jb)));
+    end
+
+    // 8. queue-full: with result_ready low the engine holds three jobs (result
+    //    buffer, then the two queue entries; the engine slot cannot start), at
+    //    any latency. A fourth offer is not taken.
+    cur_test = {"matrix_", nm, "_queue_full"};
+    tick(5); set_rdy(0);
+    for (int q = 0; q < 3; q++) begin
+      jq[q] = mx_rand_job(ix);
+      mx_issue(ix, jq[q], 1'b1, jfull[q]);
+    end
+    tick(lmax + 5);
+    @(negedge clk);
+    check(queue_free == 1'b0, "queue full: three jobs held with result_ready low");
+    j4 = take_id();
+    issue_valid = 1'b1; by_idx = 1'b1; idx_ov = cdfg_cfg_pkg::cdfg_idx_t'(ix);
+    param_ov = jq[0].prm; id = j4; rd = 5'(10 + ix);
+    registers[0] = jq[0].a; registers[1] = jq[0].b; registers[2] = jq[0].c;
+    @(posedge clk);
+    @(negedge clk);
+    issue_valid = 1'b0; by_idx = 1'b0;
+    tick(5);
+    check(!seen[jfull[0]] && !seen[jfull[1]] && !seen[jfull[2]],
+          "no transfer while result_ready is low");
+    set_rdy(1);
+    for (int q = 0; q < 3; q++) mx_expect(ix, jq[q], jfull[q], "queue-full job");
+    check(xfer_seq[jfull[0]] < xfer_seq[jfull[1]] && xfer_seq[jfull[1]] < xfer_seq[jfull[2]],
+          "queue-full results in issue order");
+    tick(lmax + 10);
+    check(seen[j4] == 1'b0, "fourth offer not accepted while full");
+    @(negedge clk);
+    check(queue_free == 1'b1, "queue_free back after the drain");
+
+    // 9. commit gate: no result before the commit
+    cur_test = {"matrix_", nm, "_commit_gate"};
+    tick(5); set_rdy(1);
+    mx_issue(ix, jmax, 1'b0, jx);
+    tick(lmax + 10);
+    check(seen[jx] == 1'b0, "no result before commit (private)");
+    do_commit(jx);
+    mx_expect(ix, jmax, jx, "after the commit");
+
+    // 10. randomized
+    cur_test = {"matrix_", nm, "_randomized"};
+    tick(5); set_rdy(1);
+    for (int v = 0; v < 100; v++) mx_one(ix, mx_rand_job(ix), "randomized");
+
+    $display("[cdfg_tb] matrix %-9s functional %0d, kills queued/running/done/buffered %0d/%0d/%0d/%0d, backpressure 1/2/4/8, queue-full, commit gate, randomized 100; latency %0d..%0d",
+             nm, nfunc, n_kill[KS_QUEUED] - kq, n_kill[KS_RUNNING] - kr, n_kill[KS_DONE] - kd,
+             n_kill[KS_BUFFERED] - kb, lmin, lmax);
   endtask
 
   // ---- test sequencer ----
@@ -695,6 +1050,29 @@ module cdfg_tb (
           varmul_case(a, b, "randomized");
         end
       end
+    end
+
+    // Sections 1-17 are the Phase-1 and step-9e cases, unchanged since step 11a.
+    $display("[cdfg_tb] sections 1-17: %0d checks passed, %0d FAILED", n_pass, n_fail);
+
+    // ===== Phase-2 step 11c: the protocol matrix for every CDFG in the table =====
+    // =================== 18. per-CDFG matrix ===================
+    begin
+      int unsigned kq, kr, kd, kb;
+      kq = n_kill[KS_QUEUED]; kr = n_kill[KS_RUNNING]; kd = n_kill[KS_DONE];
+      kb = n_kill[KS_BUFFERED];
+      mx_seed = 32'h1157_C0DE; mx_na = 0;
+      for (int unsigned ix = 0; ix < cdfg_cfg_pkg::NbCdfg; ix++) mx_cdfg(ix);
+      cur_test = "matrix_invariants";
+      tick(20);
+      check(n_done_held == 0,
+            $sformatf("%0d cycles with a done job held in the engine slot", n_done_held));
+      check(n_kill[KS_HELD] == 0 && n_kill[KS_NONE] == 0,
+            $sformatf("%0d kills of a held job, %0d of a job not in the engine",
+                      n_kill[KS_HELD], n_kill[KS_NONE]));
+      $display("[cdfg_tb] matrix: %0d CDFGs, kills queued/running/done/buffered %0d/%0d/%0d/%0d, N/A %0d",
+               cdfg_cfg_pkg::NbCdfg, n_kill[KS_QUEUED] - kq, n_kill[KS_RUNNING] - kr,
+               n_kill[KS_DONE] - kd, n_kill[KS_BUFFERED] - kb, mx_na);
     end
 
     // =================== summary ===================
