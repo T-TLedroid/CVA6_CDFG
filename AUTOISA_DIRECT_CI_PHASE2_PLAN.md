@@ -529,11 +529,18 @@ step 9).
     differ, on both sides;
   - in those tests all 1,525 R4 and `MAC` results with a nonzero rs3 now equal the value with
     rs3, as on cv32a60x; before the fix, all of them were the value without rs3;
-  - not explained: `cvxif_full`'s three chained `ADD_RS3_R` (rd = rs3 = a2) are traced as
-    writing x10, and their values match the architectural ones on neither target, before or
-    after the fix. Phase 1 and Phase 2 agree on them. This is pre-existing behaviour of that
-    upstream test, the core or the tracer, and was not investigated; the replay does not
-    model it.
+  - `cvxif_full`'s three back-to-back `ADD_RS3_R` give different values on the two targets
+    from the same start: 0x666666, 0xbbbbbb, 0x1444443 on cv32a60x, and 0x666666, 0x999999,
+    0x1222221 on cv32a65x after the fix. Phase 1 and Phase 2 agree on each target. Classified
+    after R.2, and not an rs3 fault: upstream `copro_alu.sv` (CVXIF 1.0.0) writes this
+    instruction's result to a fixed x10 (`rd_n = 5'b01010`), because its rd field names rs3.
+    The core's scoreboard keeps the rd field (x12) as the destination until the result
+    arrives (`scoreboard.sv:215`), so a dependent instruction close behind misses its
+    dependency on x10 and takes the x10 result as rs3. Every observed value follows from
+    that, as arithmetic on the traces, not from waveforms. A scratch test (outside the repo)
+    confirmed on cv32a65x that the result goes to x10 even when the instructions are spaced.
+    `cvxif_full.S`'s comment "result in a2", added in the step-8 follow-ups, was wrong and is
+    corrected. Open: §6 risk 6.
 
 **State of the RTL.** Changed: `core/cvxif_example/cdfg_engine.sv` (lifecycle only since
 step 3; since step 6 the queue holds the table index and parameter field instead of the
@@ -1219,6 +1226,21 @@ The existing demo is a fixed 3-stage mul/add/xor graph. The new CDFG should diff
    later synthesis; keep provider outputs registered.
 5. **Scope creep.** Runtime interpretation of arbitrary graphs and multi-engine concurrency are
    explicitly out of scope (per the configuration plan).
+6. **`ADD_RS3_R` destination** (found 2026-12-10 after step R, not fixed, not an rs3 fault).
+   The upstream example's `cus_add_rs3_rtype` (CUSTOM-3, funct7 4) reads rs3 from its rd field,
+   and `copro_alu.sv` writes the result to a fixed x10. The core's decoder takes the rd field
+   as the destination, and its scoreboard keeps that until the result arrives with x10
+   (`scoreboard.sv:215`). A dependent instruction issued in between reads stale or wrong
+   values, and the outcome depends on timing (step-R evidence). Present on both 32-bit
+   targets, on Phase 1 and Phase 2 alike, and upstream. Only `cvxif_full.S` runs it, without
+   checking values. Options, for a decision:
+   - change nothing, and record the instruction as one to use only without dependent
+     neighbours;
+   - write the result to the rd field, which changes the upstream instruction's meaning;
+   - make the core's decoder name x10 for this encoding, a core change outside
+     `core/cvxif_example/` that the differential's precondition refuses.
+
+   None blocks the CDFG work: no CDFG uses this instruction.
 
 ## 7. Decisions (resolved)
 

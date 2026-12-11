@@ -215,6 +215,9 @@ results as soon as compute completes.
   tests do without checking the result (plan §4.4). The step-8 differential gives its
   Phase-1 reference the same fix. Passing `NrRgprPorts / NrIssuePorts` from `ariane.sv`
   would have been the alternative; it changes a file outside `core/cvxif_example/`.
+  Not part of this fault: the upstream `ADD_RS3_R` writes a fixed x10 while the core tracks
+  its rd field (which names rs3), so a dependent instruction close behind it reads wrong
+  values (plan §6 risk 6).
 - **Accept pulse**: `cdfg_push = is_cdfg_op && cdfg_rs_ready && queue_free`.
 - **Result arbitration**: the ALU result is a single-cycle pulse with no buffer,
   so it takes priority; the CDFG result (buffered) is granted on any ALU-idle

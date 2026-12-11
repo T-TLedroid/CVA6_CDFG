@@ -95,10 +95,14 @@ A real fix lives in the core's rs3 forwarding/scoreboard, out of Phase-1 scope.
 > into the rs3 of `cus_cdfg_demo`. On the Phase-1 RTL and on the Phase-2 RTL alike, the
 > instruction is accepted nine times, computes with rs3's old value, and the core hangs in
 > the second run. On `cv32a60x` (3 ports) it passes.
-> **Fixed in Phase 2 step R (2026-12-10).** The coprocessor's guards test `NrRgprPorts >= 3`
-> (Phase-2 plan §4.4, design doc §5). The reproducer passes on both targets with one `ACCEPT`
-> per CDFG instruction and runs in the regression command. Randomized `cus_cdfg_demo` through
-> the core is now possible but has not been written; the unit TB still covers it.
+> **The coprocessor's rs3 guard fault on 6-port configurations is fixed in Phase 2 step R
+> (2026-12-10).** Its guards test `NrRgprPorts >= 3` (Phase-2 plan §4.4, design doc §5). The
+> reproducer passes on both targets, with one `ACCEPT` per CDFG instruction, and runs in the
+> regression command. This limitation is not closed: Phase 1's randomized `cus_cdfg_demo`
+> through the core was not rerun, and no new one is written; the unit TB still covers it.
+> A separate, pre-existing issue: the upstream `ADD_RS3_R` writes x10 while the core tracks
+> its rd field, so back-to-back dependent uses read wrong values on both targets (Phase-2
+> plan §6 risk 6).
 
 ### ⚠️ Structure
 The spec *suggests* three RTL files; all three blocks (queue / engine / result
@@ -148,8 +152,8 @@ current status. Multi-engine concurrency and items 1-3 are not in Phase 2 scope.
 1. Fix CV-X-IF rs3 under RAW so randomized `cus_cdfg_demo` can run through the full core
    (currently engine-direct only). The cause sits in the coprocessor, not the core's forwarding:
    its `NrRgprPorts == 3` guards (found in Phase 2 step 7d, confirmed by `cvxif_cdfg_rs3_raw.S`
-   on 2026-12-10; §2 note, design doc §5). *Fixed in Phase 2 step R; the randomized full-core
-   test is not written yet.*
+   on 2026-12-10; §2 note, design doc §5). *The guard fault is fixed in Phase 2 step R; the
+   randomized full-core test is not written yet.*
 2. Full-core `commit_kill` generation + a controlled misprediction rollback test.
 3. Audit `copro_alu.sv` `NrRgprPorts==3` exact checks (cus_mac rs3). *Done in Phase 2 step R:
    all seven test `>= 3`.*

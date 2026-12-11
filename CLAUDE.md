@@ -117,12 +117,14 @@ python3 pd/cdfg_timing/cdfg_timing.py --max-ratio 0.9   # the regression's check
 bash verif/regress/autoisa_direct_ci_phase1_diff.sh
 ```
 
-The rs3 fault is fixed (Phase 2 step R). On cv32a65x the coprocessor gets `NrRgprPorts = 6`,
+The coprocessor's rs3 guard fault is fixed (Phase 2 step R). On cv32a65x it gets `NrRgprPorts = 6`,
 which made its `NrRgprPorts == 3` guards false: it accepted rs3-reading instructions before rs3
 was valid, and its ALU dropped rs3. The nine guards now test `>= 3`.
 `verif/tests/custom/cv_xif/cvxif_cdfg_rs3_raw.S` is the regression test, run in the one command.
 The step-8 differential gives its Phase-1 reference the same fix (`--ref-patch none` turns
-that off). See design doc §5 and the Phase-2 plan §4.4.
+that off). See design doc §5 and the Phase-2 plan §4.4. Separate and open: the upstream
+`ADD_RS3_R` (`cus_add_rs3_rtype`) writes x10 while the core tracks its rd field, so dependent
+instructions close behind it read wrong values (plan §6 risk 6).
 
 The one regression command must stay green after every change to `core/cvxif_example/`, and
 `results/autoisa_direct_ci/*.csv` must stay byte-identical (`git status --short results/`)
