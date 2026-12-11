@@ -92,6 +92,14 @@ testlist:
     iterations: 1
     asm_tests: <path_var>/custom/cv_xif/cvxif_cdfg_rs3_raw.S
 
+  # Regression test of the ADD_RS3_R destination (Phase 2 step R.4, decision 15):
+  # cus_add_rs3_rtype writes its rd field, the register the core tracks, not a
+  # fixed x10. CUSTOM-3 only, so it runs on 64-bit targets as well.
+  - test: cvxif_add_rs3_rtype
+    <<: *common_test_config_lgcc
+    iterations: 1
+    asm_tests: <path_var>/custom/cv_xif/cvxif_add_rs3_rtype.S
+
   - test: autoisa_direct_ci_correctness
     <<: *common_test_config_lgcc
     iterations: 1

@@ -110,10 +110,11 @@
 .endm
 
 # CUS_ADD_RS3_RTYPE rs1, rs2, rs3 -> .insn r CUSTOM_3, 0x1, 0x4, rs3, rs1, rs2
-# rs3 sits in the rd field, which also receives the result (ADD_RS3_R in
-# cvxif_instr_pkg.sv: CUSTOM-3, funct3 = 001, funct7 = 0000100). Until 2026-12 this
-# macro emitted the MADD opcode (upstream #2756), which the coprocessor decodes
-# as cus_mac with x1 as rs3.
+# rs3 = rs1 + rs2 + rs3: rs3 sits in the rd field, which also receives the result
+# (ADD_RS3_R in cvxif_instr_pkg.sv: CUSTOM-3, funct3 = 001, funct7 = 0000100). With
+# rs3 = zero the result is dropped. Upstream wrote the result to a fixed x10 instead;
+# Phase-2 decision 15 (step R.4) changed that. Until 2026-12 this macro emitted the
+# MADD opcode (upstream #2756), which the coprocessor decodes as cus_mac with x1 as rs3.
 .macro  cus_add_rs3_rtype rs1, rs2, rs3
     .insn r CUSTOM_3, 0x1, 0x4, \rs3, \rs1, \rs2
 .endm

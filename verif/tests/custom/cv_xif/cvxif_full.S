@@ -47,9 +47,9 @@ start0:
     li   a0, 0x111111
     li   a1, 0x222222
     li   a2, 0x333333
-    # Result in x10 (a0): copro_alu writes this instruction to a fixed x10, because its rd
-    # field names rs3 (a2). Back to back, the core tracks rd = a2 until each result returns,
-    # so these values depend on timing (Phase-2 plan §6 risk 6); nothing here checks them.
+    # rs3 = a2 sits in the rd field, which also receives the result: a2 becomes 0x666666,
+    # 0x999999, 0xcccccc. Upstream wrote a fixed x10 instead (Phase-2 decision 15, step
+    # R.4); cvxif_add_rs3_rtype.S checks the values, this test does not.
     cus_add_rs3_rtype a0, a1, a2
     cus_add_rs3_rtype a0, a1, a2
     cus_add_rs3_rtype a0, a1, a2

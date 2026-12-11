@@ -10,16 +10,21 @@
 # core/Flist.cva6{,_gate}; swapping those three paths back reproduces the
 # Phase-1 hardware exactly (checked before anything runs).
 #
-# Since Phase-2 step R the reference also gets that step's rs3 guard fix
-# (plan §4.4): its "NrRgprPorts == 3" tests become ">= 3", 1 place in
-# instr_decoder.sv and 7 in copro_alu.sv (any other count stops the run). Without
-# it, the tests that use rs3 on cv32a65x (6 register ports) would differ only
-# because Phase 1 dropped rs3 there. --ref-patch none compares against the plain
+# Since Phase-2 step R the reference also gets that step's two fixes (plan
+# §4.4), so the tests that exercise them compare equal instead of differing only
+# by the fault:
+#   R.1  rs3 guards: its "NrRgprPorts == 3" tests become ">= 3", 1 place in
+#        instr_decoder.sv and 7 in copro_alu.sv. Without it, the tests that use
+#        rs3 on cv32a65x (6 register ports) differ because Phase 1 dropped rs3.
+#   R.4  ADD_RS3_R destination: "rd_n = 5'b01010;" becomes "rd_n = rd_i;", 1
+#        place in copro_alu.sv. Without it, cvxif_full and cvxif_add_rs3_rtype
+#        differ because Phase 1 wrote that instruction's result to x10.
+# Any other count stops the run. --ref-patch none compares against the plain
 # reference.
 #
 #   bash verif/regress/autoisa_direct_ci_phase1_diff.sh
 #        [--targets "cv32a65x ..."] [--tests "cvxif_delay ..."] [--ref <commit>]
-#        [--ref-patch rs3|none]
+#        [--ref-patch step-r|none]
 #
 # Targets: any cva6.py target, plus cv64a6_imafdc_sv39_copro: CVA6's 64-bit default
 # with one field changed, CoproType = COPRO_EXAMPLE. The default itself has
@@ -41,7 +46,7 @@
 # that is inconclusive, not gated or not applicable.
 
 REF=2d1b07e68
-REF_PATCH=rs3
+REF_PATCH=step-r
 TARGETS="cv64a6_imafdc_sv39_copro cv32a60x cv32a65x"
 TESTS_OVERRIDE=""
 while [ $# -gt 0 ]; do
@@ -50,13 +55,13 @@ while [ $# -gt 0 ]; do
     --tests)   TESTS_OVERRIDE="$2"; shift 2 ;;
     --ref)     REF="$2"; shift 2 ;;
     --ref-patch) REF_PATCH="$2"; shift 2 ;;
-    *) echo "usage: $0 [--targets \"t1 t2\"] [--tests \"test1 test2\"] [--ref <commit>] [--ref-patch rs3|none]"; exit 1 ;;
+    *) echo "usage: $0 [--targets \"t1 t2\"] [--tests \"test1 test2\"] [--ref <commit>] [--ref-patch step-r|none]"; exit 1 ;;
   esac
 done
 case "$REF_PATCH" in
-  rs3)  REF_DESC="$REF + rs3 guard fix" ;;
-  none) REF_DESC="$REF" ;;
-  *)    echo "Error: --ref-patch must be rs3 or none"; exit 1 ;;
+  step-r) REF_DESC="$REF + step-R fixes (rs3 guards, ADD_RS3_R rd)" ;;
+  none)   REF_DESC="$REF" ;;
+  *)      echo "Error: --ref-patch must be step-r or none"; exit 1 ;;
 esac
 
 [ -n "${RISCV:-}" ] || { echo "Error: RISCV variable undefined (activate the venv: source .venv/bin/activate -- see AUTOISA_DIRECT_CI_SETUP.md)"; exit 1; }
@@ -106,14 +111,18 @@ u.derive_config(sys.argv[2], sys.argv[3], [("*CoproType", "config_pkg::COPRO_EXA
 # offloaded: only the CUSTOM-3 tests are compared, and cvxif_full (R4 and
 # compressed custom instructions) is 32-bit only. Disabled in the testlist
 # (iterations: 0) and so not run: cvxif_s_mode / cvxif_u_mode (their instructions
-# were removed in upstream CVXIF 1.0.0). cvxif_cdfg_rs3_raw (step R) is a pair: the
-# reference with the rs3 guard fix must pass it too.
+# were removed in upstream CVXIF 1.0.0). cvxif_cdfg_rs3_raw and cvxif_add_rs3_rtype
+# (step R) are pairs: the reference with the step-R fixes must pass them too.
+# cvxif_add_rs3_rtype is CUSTOM-3 only and needs no data addressing, so it is a
+# 64-bit pair as well.
 PAIRS32="cvxif_add_nop cvxif_full cvxif_mac cvxif_delay cvxif_cdfg_demo
          autoisa_direct_ci_correctness autoisa_direct_ci_overlap cvxif_cycle_count
-         cvxif_cpi_diff cvxif_add_curve cvxif_frontend_probe cvxif_cdfg_rs3_raw"
+         cvxif_cpi_diff cvxif_add_curve cvxif_frontend_probe cvxif_cdfg_rs3_raw
+         cvxif_add_rs3_rtype"
 P2ONLY32="cvxif_cdfg_class cvxif_cdfg_class_illegal cvxif_cdfg_varmul autoisa_direct_ci_varmul"
 CANARY32="cvxif_cdfg_class"                   # must fail on Phase 1: it cannot decode the class
-PAIRS64="cvxif_add_nop cvxif_delay autoisa_direct_ci_correctness autoisa_direct_ci_overlap"
+PAIRS64="cvxif_add_nop cvxif_delay autoisa_direct_ci_correctness autoisa_direct_ci_overlap
+         cvxif_add_rs3_rtype"
 
 pairs_for()  { if [ -n "$TESTS_OVERRIDE" ]; then echo $TESTS_OVERRIDE; elif [[ $1 == cv32* ]]; then echo $PAIRS32; else echo $PAIRS64; fi; }
 p2only_for() { if [ -z "$TESTS_OVERRIDE" ] && [[ $1 == cv32* ]]; then echo $P2ONLY32; fi; }
@@ -178,20 +187,31 @@ restore() {
     exit 2
   fi
 }
-# patch_ref: step R's rs3 guard fix in the reference (see the header). The
-# reference has 8 places, the working tree 9: Phase 1 decoded CDFGs in
-# instr_decoder.sv (one guard for both paths), and its engine already tested >= 3.
-REF_PATCH_SPEC=("core/cvxif_example/instr_decoder.sv:1" "core/cvxif_example/copro_alu.sv:7")
+# patch_ref: step R's fixes in the reference (see the header). R.1, the rs3
+# guards: the reference has 8 places, the working tree 9 (Phase 1 decoded CDFGs in
+# instr_decoder.sv, one guard for both paths, and its engine already tested >= 3).
+# R.4, the ADD_RS3_R destination: 1 place. Each entry is file|count|old|new; old
+# and new are literal strings.
+REF_PATCH_SPEC=(
+  "core/cvxif_example/instr_decoder.sv|1|NrRgprPorts == 3|NrRgprPorts >= 3"
+  "core/cvxif_example/copro_alu.sv|7|NrRgprPorts == 3|NrRgprPorts >= 3"
+  "core/cvxif_example/copro_alu.sv|1|rd_n = 5'b01010;|rd_n = rd_i;"
+)
 patch_ref() {
-  [ "$REF_PATCH" = rs3 ] || return 0
-  local spec f n c
+  [ "$REF_PATCH" = step-r ] || return 0
+  local spec
   for spec in "${REF_PATCH_SPEC[@]}"; do
-    f=${spec%:*}; n=${spec##*:}
-    c=$(grep -o 'NrRgprPorts == 3' "$f" | wc -l)
-    [ "$c" = "$n" ] || { echo "$P Error: $f at $REF has $c 'NrRgprPorts == 3', expected $n"; return 1; }
-    sed -i 's/NrRgprPorts == 3/NrRgprPorts >= 3/g' "$f"
+    python3 - "$spec" <<'PYEOF' || { echo "$P Error: reference patch failed: $spec"; return 1; }
+import sys
+f, n, old, new = sys.argv[1].split("|")
+s = open(f).read()
+c = s.count(old)
+if c != int(n):
+    sys.exit(f"{f} has {c} '{old}', expected {n}")
+open(f, "w").write(s.replace(old, new))
+PYEOF
   done
-  echo "$P reference patched: rs3 guard fix (8 places)"
+  echo "$P reference patched: step-R fixes (8 rs3 guards, 1 ADD_RS3_R destination)"
 }
 swap_to_ref() {
   git restore --source="$REF" --worktree -- "${SWAP_PATHS[@]}" || { echo "$P Error: git restore failed"; restore; exit 1; }

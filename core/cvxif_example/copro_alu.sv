@@ -180,11 +180,14 @@ module copro_alu
         we_n     = 1'b1;
       end
       cvxif_instr_pkg::ADD_RS3_R: begin
+        // R-type with rs3 in the rd field: the result goes to that same register, the one
+        // the core tracks as this instruction's destination (upstream wrote a fixed x10,
+        // which the core's hazard tracking does not know about; Phase-2 decision 15).
         result_n = NrRgprPorts >= 3 ? registers_i[2] + registers_i[1] + registers_i[0] : registers_i[1] + registers_i[0];
         hartid_n = hartid_i;
         id_n = id_i;
         valid_n = 1'b1;
-        rd_n = 5'b01010;
+        rd_n = rd_i;
         we_n = 1'b1;
       end
       default: begin
