@@ -1163,6 +1163,38 @@ Decision 14 gives the fix a step of its own. Checked before planning:
 - documents: Phase-1 results §2 and §5, design doc §5 and §6, this plan's §0 and §6 risk 3,
   CLAUDE.md ("Known fault"), the timing README if the issue path moved.
 
+**R.3** (added after R.2) The step-R claims scoped to the guard fault; `ADD_RS3_R`'s fixed
+x10 destination classified and recorded as §6 risk 6.
+
+**R.4** (planned 2026-12-10, decision 15) `ADD_RS3_R` writes its rd field:
+- `copro_alu.sv`: `rd_n = 5'b01010;` becomes `rd_n = rd_i;` in the `ADD_RS3_R` case. The
+  encoding and the decode entry stay as they are. `cus_add_rs3_rtype rs1, rs2, rs3` then means
+  rs3 = rs1 + rs2 + rs3. With rd = x0, rs3 reads 0 and the result is dropped. The core already
+  takes rs3 and the destination from the rd field for every non-R4 offloaded instruction, so
+  its hazard tracking now matches the register written.
+- A new regression test, `cvxif_add_rs3_rtype.S`, in the one command (eleven tests) and in
+  the differential's `PAIRS32`. Each check sets a bit of the exit code, and the whole sequence
+  runs twice (cold and warm cache):
+  - spaced, with x10 holding a sentinel that must survive;
+  - three back to back, rd = rs3 (0x666666, 0x999999, 0xcccccc);
+  - a plain instruction reading the result right after it;
+  - rs3 behind a long divide;
+  - rd = x0.
+- The differential's reference patch also gets this change: the one `rd_n = 5'b01010;` in
+  the reference's `copro_alu.sv`. The option value is renamed from `rs3` to `step-r`, since it
+  now carries both step-R changes.
+- Gate:
+  - one command green, `results/` unchanged, the ten other tests keep their cycle and
+    `ACCEPT` counts, core warning list identical, the 12 timing pairs unchanged;
+  - one-off break: the destination back to x10 must fail the new test;
+  - differential, alone: PASS, every pair identical, including the new test on both 32-bit
+    targets;
+  - footprint against the step-R run (saved first to `tools/stepR_baseline/phase1_diff_R`):
+    only `cvxif_full` may change, on the two 32-bit targets, on both sides. Its three
+    results must become 0x666666, 0x999999, 0xcccccc in a2.
+- Documents: §6 risk 6 resolved, design doc §5 and §8, Phase-1 results §2, CLAUDE.md, SETUP
+  stage table, the comments of the macro, `cvxif_full.S` and the testlist.
+
 ## 5. Second ("structurally different") CDFG candidates
 
 The existing demo is a fixed 3-stage mul/add/xor graph. The new CDFG should differ in *shape*, not just constants:
@@ -1241,6 +1273,7 @@ The existing demo is a fixed 3-stage mul/add/xor graph. The new CDFG should diff
      `core/cvxif_example/` that the differential's precondition refuses.
 
    None blocks the CDFG work: no CDFG uses this instruction.
+   *Decided 2026-12-10 (decision 15): the coprocessor writes the rd field; step R.4 (§4.4).*
 
 ## 7. Decisions (resolved)
 
@@ -1260,6 +1293,7 @@ The existing demo is a fixed 3-stage mul/add/xor graph. The new CDFG should diff
 | 12 | The class encoding for the rest of Phase 2 (decided 2026-12-10, §6 risk 2) | **Keep NMADD** | No core change, and the step-8 differential stays usable. Class-encoded CDFGs, the third one included, run through the full core only on targets without an FPU (cv32a65x, cv32a60x); on `cv64a6_imafdc_sv39_copro` they execute on the FPU, so their 64-bit evidence is compilation and the testbenches. Revisit after Phase 2, or earlier if a CDFG must run on a core with an FPU or 7 ids run out. Rejected for now: CUSTOM-2 with a `core/decoder.sv` change. |
 | 13 | The third CDFG (decided 2026-12-10, §7.2) | **`varmul`: an early-terminating shift-and-add multiply, latency `bitlen(b)` (at least 1)** | Two operands, no parameters. The latency depends on the data and ends early, as §7.2 asks; its reference `a * b` needs nothing new, and its latency needs one function, `bitlen()`, in the table's expression language. Rejected: a latency read from a masked field of rs2 (no generator change, but weaker evidence of data-dependent termination). Planned in §4.3. |
 | 14 | When to fix the rs3 fault (decided 2026-12-10, §6 risk 3) | **Its own step after step 9** | A behaviour change on cv32a65x (when `cus_cdfg_demo` and `cus_mac` issue), gated on its own with `cvxif_cdfg_rs3_raw` as the regression test. Step 9 does not depend on it. |
+| 15 | `ADD_RS3_R`'s destination (decided 2026-12-10, §6 risk 6) | **The coprocessor writes the instruction's rd field** (option 2) | Upstream wrote a fixed x10 while the core tracks the rd field, so dependent instructions read wrong values. One line in `copro_alu.sv`, inside `core/cvxif_example/`; the encoding does not change. The instruction becomes rs3 = rs1 + rs2 + rs3, which departs from upstream. Rejected: teaching the core's decoder that this encoding writes x10 (coprocessor knowledge in the core, outside the differential's swapped paths); leaving it as is. |
 
 ### 7.1 Class encoding and bit budget (settled in step 2)
 
