@@ -221,6 +221,19 @@ results as soon as compute completes.
   `cus_add_rs3_rtype rs1, rs2, rs3` means rs3 = rs1 + rs2 + rs3, and the core's hazard
   tracking names the register written. Regression test `cvxif_add_rs3_rtype.S` (plan §6
   risk 6).
+
+  **The issue checker (Phase 2 step 12b, decision 21).** The fix above has a check of its
+  own: `core/cvxif_example/cvxif_issue_checker.sv`, simulation only, bound to the
+  coprocessor. In a cycle with `issue_valid && issue_ready && issue_resp.accept`, every
+  register in `issue_resp.register_read` must have its `rs_valid` bit; otherwise the test
+  stops with `CVXIF ISSUE VIOLATION` (in its `.log.iss`). Before it, the `instr_decoder.sv`
+  guard set back to `== 3` passed every test: the core re-presents an instruction while its
+  registers are pending, the decoder accepted it each time, and the core keeps only the last
+  result, the one computed with rs3. With the checker, that break fails `cvxif_cdfg_rs3_raw` and
+  `cvxif_add_rs3_rtype`, and the CDFG-path guard set back fails `cvxif_cdfg_rs3_raw` at the
+  checker instead of at the cycle limit. The whole file is inside
+  `` `ifdef CVXIF_ISSUE_CHECK ``; the one command and the step-8 differential define it
+  (`+define+CDFG_EVENT_TRACE+CVXIF_ISSUE_CHECK`), every other build sees an empty file.
 - **Accept pulse**: `cdfg_push = is_cdfg_op && cdfg_rs_ready && queue_free`.
 - **Result arbitration**: the ALU result is a single-cycle pulse with no buffer,
   so it takes priority; the CDFG result (buffered) is granted on any ALU-idle
@@ -298,6 +311,8 @@ back to back and a mixed stream of 300 jobs.
 - `verif/tests/custom/cv_xif/cvxif_cdfg_rs3_raw.S`, `cvxif_add_rs3_rtype.S` — regression tests
   of step R: instructions that read an rs3 still being written (R.1), and `ADD_RS3_R`'s
   destination (R.4).
+- `core/cvxif_example/cvxif_issue_checker.sv` — simulation-only CV-X-IF issue checker bound
+  to the coprocessor; empty unless `CVXIF_ISSUE_CHECK` is defined (Phase 2 step 12b, §5).
 
 **Modified**
 - `core/cvxif_example/include/cvxif_instr_pkg.sv` — `DELAY`/`CDFG_DEMO` opcodes + entries (Phase 2 step 7c removed the two entries; the opcode values stay for the frozen Phase-1 engine and the testbenches).
@@ -305,7 +320,7 @@ back to back and a mixed stream of 300 jobs.
 - `core/cvxif_example/copro_alu.sv` — the MAC unit (Phase 1); since Phase 2 step R its rs3 guards test `NrRgprPorts >= 3`, and since step R.4 `ADD_RS3_R` writes its rd field instead of x10.
 - `core/cvxif_example/cvxif_example_coprocessor.sv` — engine instance, issue routing, result arbiter, commit/backpressure wiring; since Phase 2 step 6 also `cdfg_decode()` of the instruction for the engine, and since step 7b the CDFG issue path that answers CDFG instructions from the table; since step 7c a simulation-only check that `instr_decoder` and `cdfg_decode()` never both claim an instruction.
 - `core/include/issue_stage.sv`, `core/issue_read_operands.sv`, `core/include/build_config_pkg.sv` — rs3 forwarding fixes.
-- `core/Flist.cva6`, `core/Flist.cva6_gate` — added `include/cdfg_cfg_pkg.sv`, `cdfg_engine.sv`, `cdfg_prov_delay.sv`, `cdfg_prov_demo.sv`, `cdfg_prov_varmul.sv`, `cdfg_prov_bank.sv` and `cdfg_dispatch.sv`.
+- `core/Flist.cva6`, `core/Flist.cva6_gate` — added `include/cdfg_cfg_pkg.sv`, `cdfg_engine.sv`, `cdfg_prov_delay.sv`, `cdfg_prov_demo.sv`, `cdfg_prov_varmul.sv`, `cdfg_prov_bank.sv` and `cdfg_dispatch.sv`. `core/Flist.cva6` alone also lists `cvxif_issue_checker.sv` (step 12b).
 - `verif/tests/custom/cv_xif/cvxif_macros.h` — `cus_delay` / `cus_cdfg_demo` macros; since
   Phase 2 step 7d also the class-encoded `cus_delay_cls` / `cus_cdfg_demo_cls`, and since
   step 9c `cus_varmul_cls`.

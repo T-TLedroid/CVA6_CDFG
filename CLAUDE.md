@@ -132,7 +132,14 @@ behind it read wrong values. It now writes the rd field, which also names rs3, s
 rs3 = rs1 + rs2 + rs3; `cvxif_add_rs3_rtype.S` is its regression test, in the one command.
 The step-8 differential gives its Phase-1 reference both fixes (`--ref-patch step-r`, the
 default; `--ref-patch none` turns them off). See design doc §5, the Phase-2 plan §4.4 and §6
-risk 6.
+risk 6. Since step 12b the one command and the differential build with
+`+define+CDFG_EVENT_TRACE+CVXIF_ISSUE_CHECK` (one `+define+`: `verif/sim/Makefile` strips every
+`+define+`), which binds the simulation-only `core/cvxif_example/cvxif_issue_checker.sv`
+(listed in `core/Flist.cva6`, empty without the define) to the coprocessor. It stops a test
+whose coprocessor accepts an instruction before the registers it reads are valid: "CVXIF ISSUE
+VIOLATION" in `<test>.cv32a65x.log.iss`, shown by the one command as "(no marker)". With it,
+an rs3 guard set back to `== 3` fails `cvxif_cdfg_rs3_raw` and `cvxif_add_rs3_rtype`; before,
+the `instr_decoder.sv` one passed every test.
 
 The one regression command must stay green after every change to `core/cvxif_example/`, and
 `results/autoisa_direct_ci/*.csv` must stay byte-identical (`git status --short results/`)
@@ -168,6 +175,9 @@ every table index, with result and latency from `cdfg_ref_pkg.sv`, which the gen
 from the table's `reference` and `latency` (latency is computed modulo 2^XLEN and must be
 1..65535 cycles, decision 19). A new CDFG needs no unit-testbench change except the checker
 `bind`. Its sections 1-17 (664 checks, printed as a subtotal) stay unchanged (decision 20).
+Since step 12a the provider contract self-test's dispatch run does the same through the
+dispatcher (every table index, model from `cdfg_ref_pkg`), plus one `+IDX=n` run per table
+entry; there too a new CDFG needs only its checker `bind` (and its file in the script's list).
 Documents:
 
 - `AUTOISA_DIRECT_CI_TUTORIAL.md` (spec), `AUTOISA_DIRECT_CI_DESIGN.md`, `AUTOISA_DIRECT_CI_RESULTS.md` — Phase 1

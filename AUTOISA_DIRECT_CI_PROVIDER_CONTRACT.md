@@ -139,14 +139,26 @@ What the refactor changed and what it preserved:
    for every provider in one build (`+DUT=ref`, `+DUT=delay`, `+DUT=demo`, `+DUT=varmul`,
    `+DUT=dispatch`): random start / late ack /
    abort in every state, scrambled operands, a scoreboard for result and exact latency,
-   and a coverage floor. Adding a provider means an instance, an entry in the output mux
-   and its reference model (`model_latency()` / `model_result()` / `model_status()`), and
-   in the `+DUT=dispatch` run a job kind that starts its table index.
-   - A provider whose latency depends on its operands may need them shaped to reach the
-     coverage floors: varmul sees an rs2 whose bit length is uniform over 0..XLEN. Derive
-     such values combinationally from what the driver already draws (varmul's length comes
-     from rs3, which it ignores; the dispatch run's job kind from `opcode` and rs3's
-     parity). Do not add a `$urandom` to the negedge driver block.
+   and a coverage floor.
+   - Since Phase 2 step 12a the `+DUT=dispatch` run is table-driven: each job is of a table
+     index drawn uniformly over `cdfg_cfg_pkg::NbCdfg`, with a legal parameter value and
+     operands whose bit length is uniform over 0..XLEN, and its result and latency come from
+     `cdfg_ref_pkg`, which the generator makes from the table's `reference` and `latency`
+     (status 0; a CDFG with a status stops the run until a model exists). `+IDX=n`
+     restricts it to index n, and the script runs one `+IDX` run per table entry (it reads
+     the count with `+NB_CDFG`). Each index must show acks, late acks, aborts while done is
+     held and, if any of its jobs ran 2 or more cycles, aborts while running; its latencies
+     are reported. So a new provider in the table is covered with no testbench change
+     except its checker `bind` (item 1) and its file in the script's list. A standalone
+     `+DUT=<name>` run (an instance, an entry in the output mux and a model in
+     `model_latency()` / `model_result()` / `model_status()`) is optional.
+   - In a standalone run, a provider whose latency depends on its operands may need them
+     shaped to reach the coverage floors: varmul sees an rs2 whose bit length is uniform
+     over 0..XLEN. Derive such values combinationally from what the driver already draws
+     (varmul's length comes from rs3, which it ignores; the dispatch run's choices from a
+     hash of a cycle counter and the `dx_coin` draw). Do not add a `$urandom` to the negedge
+     driver block, and do not stop reading a value it draws: Verilator removes the draw of a
+     variable nothing reads, which changes every run's random stream (seen in step 12a).
    - The script builds with Verilator's `-fno-split`. Without it, Verilator split the driver
      block and ordered its `$urandom` calls differently after unrelated edits (steps 9b and
      9c), so every run got a new random stream. The statistics lines of the runs a change
@@ -176,4 +188,7 @@ What the refactor changed and what it preserved:
    `start_i`/`abort_i`/`ack_i` to `done_o`).
 4. `done_o` high in the last compute cycle; hold it with stable `result_o`/`status_o`.
 5. On `abort_i` or `ack_i`: idle next cycle, clear `done_o`.
-6. Run the checker under a legal random driver, with a scoreboard on result and latency.
+6. Run the checker under a legal random driver, with a scoreboard on result and latency:
+   with the provider in the CDFG table, the contract self-test's dispatch and `+IDX` runs
+   do this from the generated reference (§6, item 2); add the provider's checker `bind`
+   and its file to `autoisa_direct_ci_provider_contract.sh`.
