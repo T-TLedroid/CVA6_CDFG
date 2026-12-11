@@ -21,7 +21,10 @@
 // legal parameter value with corner operands, kill queued / running / in the
 // done cycle / buffered (each confirmed by the kill-state monitor), result
 // backpressure 1/2/4/8, queue-full, the commit gate and 100 randomized jobs.
-// A new CDFG needs no change here.
+// Sections 19-20 (step 11d) mix CDFGs: every ordered pair back to back, and a
+// randomized stream of 300 jobs with random gaps (down to consecutive cycles)
+// and result_ready low about a quarter of the cycles. A new CDFG needs no change
+// here.
 //
 // clk and rst_n are driven from C++ (cdfg_tb_main.cpp); stimulus runs in this
 // initial block via @(posedge clk) under Verilator --timing.
@@ -253,6 +256,21 @@ module cdfg_tb (
           n_kill[KS_NONE] <= n_kill[KS_NONE] + 1;
         end
       end
+    end
+  end
+
+  // ---- queue-timing coverage (step 11d) ----
+  // n_push_pop: cycles in which the engine takes a new job while the queue head
+  // leaves (dispatched or dropped). n_stall: cycles with a result offered and
+  // result_ready low.
+  int unsigned n_push_pop, n_stall;
+
+  always_ff @(posedge clk) begin
+    if (!rst_n) begin
+      n_push_pop <= 0; n_stall <= 0;
+    end else begin
+      if (captured && (dut.eng_take_run || dut.eng_take_drop)) n_push_pop <= n_push_pop + 1;
+      if (result_valid && !result_ready) n_stall <= n_stall + 1;
     end
   end
 
@@ -737,6 +755,24 @@ module cdfg_tb (
              n_kill[KS_BUFFERED] - kb, lmin, lmax);
   endtask
 
+  // Two jobs back to back, the second queued behind the first (step 11d).
+  task automatic mx_pair(input int unsigned ia, ib);
+    mjob_t ja, jb;
+    id_t   ka, kb;
+    string na, nb;
+    na = cdfg_cfg_pkg::cdfg_name(cdfg_cfg_pkg::CdfgCfg[ia].id);
+    nb = cdfg_cfg_pkg::cdfg_name(cdfg_cfg_pkg::CdfgCfg[ib].id);
+    cur_test = {"pair_", na, "_then_", nb};
+    tick(5); set_rdy(1);
+    ja = mx_rand_job(ia);
+    jb = mx_rand_job(ib);
+    mx_issue(ia, ja, 1'b1, ka);
+    mx_issue(ib, jb, 1'b1, kb);
+    mx_expect(ia, ja, ka, "first of the pair");
+    mx_expect(ib, jb, kb, "second of the pair");
+    check(xfer_seq[ka] < xfer_seq[kb], "pair results in issue order");
+  endtask
+
   // ---- test sequencer ----
   initial begin
     // init
@@ -1073,6 +1109,90 @@ module cdfg_tb (
       $display("[cdfg_tb] matrix: %0d CDFGs, kills queued/running/done/buffered %0d/%0d/%0d/%0d, N/A %0d",
                cdfg_cfg_pkg::NbCdfg, n_kill[KS_QUEUED] - kq, n_kill[KS_RUNNING] - kr,
                n_kill[KS_DONE] - kd, n_kill[KS_BUFFERED] - kb, mx_na);
+    end
+
+    // ===== Phase-2 step 11d: mixed back-to-back CDFGs =====
+    // =================== 19. every ordered pair of CDFGs ===================
+    for (int unsigned ia = 0; ia < cdfg_cfg_pkg::NbCdfg; ia++)
+      for (int unsigned ib = 0; ib < cdfg_cfg_pkg::NbCdfg; ib++) mx_pair(ia, ib);
+    $display("[cdfg_tb] pairs: %0d ordered pairs of %0d CDFGs, back to back",
+             cdfg_cfg_pkg::NbCdfg * cdfg_cfg_pkg::NbCdfg, cdfg_cfg_pkg::NbCdfg);
+
+    // =================== 20. randomized mixed stream ===================
+    // 300 jobs of random CDFGs, each offered at a negedge when the queue has
+    // room, then 0-3 idle cycles (0: the next job in the very next cycle), and
+    // one time in eight 32-95 (a full queue drains in about 45), after which the next two jobs come in consecutive
+    // cycles: the queue drains, and the second job arrives in the cycle the first
+    // leaves it. result_ready is low about a quarter of the cycles. Every result, latency and the transfer order are checked
+    // at the end from the monitors.
+    begin
+      localparam int unsigned NS = 300;
+      id_t         sj_id  [NS];
+      int unsigned sj_ix  [NS];
+      mjob_t       sj_job [NS];
+      int unsigned ns, gap, pp0, st0, tc0, cyc, r;
+      logic        burst;
+      int unsigned per_ix [cdfg_cfg_pkg::NbCdfg];
+      string       mix;
+      cur_test = "mixed_stream";
+      tick(5); set_rdy(1);
+      foreach (per_ix[k]) per_ix[k] = 0;
+      pp0 = n_push_pop; st0 = n_stall; tc0 = transfer_count;
+      rdy_rand_en = 1'b1;
+      ns = 0; gap = 0; burst = 1'b0; cyc = 0;
+      // Bounded, like the drain below: a queue that stops taking jobs fails the
+      // checks instead of hanging.
+      while (ns < NS && cyc < 100000) begin
+        @(negedge clk);
+        cyc++;
+        issue_valid = 1'b0; commit_valid = 1'b0; by_idx = 1'b0;
+        if (gap > 0) begin
+          gap--;
+        end else if (queue_free) begin
+          sj_ix[ns]  = (mx_rand() >> 9) % cdfg_cfg_pkg::NbCdfg;
+          sj_job[ns] = mx_rand_job(sj_ix[ns]);
+          sj_id[ns]  = take_id();
+          per_ix[sj_ix[ns]]++;
+          issue_valid = 1'b1; by_idx = 1'b1;
+          idx_ov = cdfg_cfg_pkg::cdfg_idx_t'(sj_ix[ns]); param_ov = sj_job[ns].prm;
+          hartid = '0; id = sj_id[ns]; rd = 5'(10 + sj_ix[ns]);
+          registers[0] = sj_job[ns].a; registers[1] = sj_job[ns].b; registers[2] = sj_job[ns].c;
+          commit_valid = 1'b1; commit.hartid = '0; commit.id = sj_id[ns]; commit.commit_kill = 1'b0;
+          ns++;
+          r   = mx_rand() >> 13;
+          if (burst)           begin gap = 0;                 burst = 1'b0; end
+          else if (r % 8 == 0) begin gap = 32 + (r >> 3) % 64; burst = 1'b1; end
+          else                       gap = (r >> 3) % 4;
+        end
+      end
+      @(negedge clk);
+      issue_valid = 1'b0; commit_valid = 1'b0; by_idx = 1'b0;
+      check(ns == NS, $sformatf("only %0d of %0d jobs taken in 100000 cycles", ns, NS));
+      // Drain, with a bound so that a lost job fails the checks instead of hanging.
+      cyc = 0;
+      while (transfer_count < tc0 + ns && cyc < 100000) begin @(posedge clk); cyc++; end
+      tick(5);
+      rdy_rand_en = 1'b0; set_rdy(1);
+      check(transfer_count == tc0 + ns,
+            $sformatf("%0d of %0d results transferred", transfer_count - tc0, ns));
+      for (int unsigned k = 0; k < ns; k++) begin
+        check(seen[sj_id[k]] && seen_data[sj_id[k]] == mx_ref(sj_ix[k], sj_job[k]),
+              $sformatf("job %0d (jid=%0d, idx %0d): result 0x%0h seen=%0d, expected 0x%0h", k,
+                        sj_id[k], sj_ix[k], seen_data[sj_id[k]], seen[sj_id[k]],
+                        mx_ref(sj_ix[k], sj_job[k])));
+        check(meas_lat[sj_id[k]] == mx_lat(sj_ix[k], sj_job[k]),
+              $sformatf("job %0d (jid=%0d, idx %0d): engine_lat %0d, expected %0d", k, sj_id[k],
+                        sj_ix[k], meas_lat[sj_id[k]], mx_lat(sj_ix[k], sj_job[k])));
+        if (k > 0)
+          check(xfer_seq[sj_id[k - 1]] < xfer_seq[sj_id[k]],
+                $sformatf("job %0d transferred before job %0d", k, k - 1));
+      end
+      mix = "";
+      foreach (per_ix[k])
+        mix = {mix, k == 0 ? "" : ", ", cdfg_cfg_pkg::cdfg_name(cdfg_cfg_pkg::CdfgCfg[k].id),
+               $sformatf(" %0d", per_ix[k])};
+      $display("[cdfg_tb] mixed stream: %0d jobs (%s); a job taken in the cycle the head left %0d times (sections 1-19: %0d); a result held by result_ready low in %0d cycles",
+               ns, mix, n_push_pop - pp0, pp0, n_stall - st0);
     end
 
     // =================== summary ===================
