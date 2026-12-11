@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 #
 # autoisa_direct_ci_unit.sh -- run the cdfg_engine module-level unit testbench
-# (commit/kill matrix, result backpressure, queue-full, randomized correctness).
+# (commit/kill matrix, result backpressure, queue-full, randomized correctness;
+# since Phase 2 step 11 for every CDFG in the table and for mixed CDFGs, with the
+# reference generated from the table, cdfg_ref_pkg.sv).
 #
 # This is the only place the commit/kill and backpressure protocol behaviors
 # can be exercised: the real CVA6 core drives commit_kill=0 and result_ready=1

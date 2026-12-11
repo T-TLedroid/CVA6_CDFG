@@ -272,7 +272,11 @@ interface and defers full-core `commit_kill` validation. This implementation
 only exercisable at module level — the remaining testbench work. The unit testbench
 (`verif/tb/cvxif_cdfg/cdfg_tb.sv`) does that for the Phase-1 operations and, since Phase 2
 step 9e, for `cus_varmul`: kill while running and in its done cycle, backpressure 1/2/4/8,
-a delay/varmul/demo queue and 132 randomized vectors.
+a delay/varmul/demo queue and 132 randomized vectors. Since Phase 2 step 11 it runs the whole
+matrix for every CDFG in the table, against a reference generated from the table
+(`cdfg_ref_pkg.sv`): kill queued, running, in the done cycle and buffered, backpressure
+1/2/4/8, queue-full, the commit gate and randomized jobs; then every ordered pair of CDFGs
+back to back and a mixed stream of 300 jobs.
 
 ## 8. File inventory
 

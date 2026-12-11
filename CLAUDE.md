@@ -89,7 +89,7 @@ make clean
 ### AutoISA Direct-CI (CV-X-IF CDFG engine)
 
 ```bash
-# The one regression command: engine unit TB (664 checks), 11 full-core tests on cv32a65x
+# The one regression command: engine unit TB (3,069 checks), 11 full-core tests on cv32a65x
 # with CSV reports, and the Phase-2 stages: provider contract self-test, CDFG
 # configuration checks, engine equivalence against the frozen Phase-1 engine, and the
 # timing check (every provider and the engine at most 0.9 of the core multiplier's
@@ -97,9 +97,12 @@ make clean
 bash verif/regress/run_autoisa_direct_ci_all.sh
 
 # CDFG table -> generated files. Edit config/cdfg/cdfg_table.yaml, never the generated
-# cdfg_cfg_pkg.sv or cdfg_prov_bank.sv.
-python3 util/gen_cdfg_cfg.py            # rewrites core/cvxif_example/include/cdfg_cfg_pkg.sv
-                                        # and core/cvxif_example/cdfg_prov_bank.sv
+# cdfg_cfg_pkg.sv, cdfg_prov_bank.sv or cdfg_ref_pkg.sv.
+python3 util/gen_cdfg_cfg.py            # rewrites core/cvxif_example/include/cdfg_cfg_pkg.sv,
+                                        # core/cvxif_example/cdfg_prov_bank.sv and the
+                                        # testbench reference verif/tb/cvxif_cdfg/cdfg_ref_pkg.sv
+python3 util/gen_cdfg_cfg.py --check    # all three up to date? (stage 4 also runs the 13
+                                        # generator tests: python3 util/test_gen_cdfg_cfg.py)
 python3 util/gen_cdfg_cfg.py --list     # ids, providers, .insn line per CDFG
 
 # Timing: every provider in the table, alone and inside the engine, against the core's
@@ -158,7 +161,14 @@ rd = rs1 * rs2 in max(1, bitlen(rs2)) cycles, the first latency that depends on 
 generated files. File lists, scripts and tests still need hand edits per CDFG; the list is in
 the Phase-2 plan below the §4 table.
 Its tests are `cvxif_cdfg_varmul.S` (latency of every job checked against the table) and
-`autoisa_direct_ci_varmul.c`. Documents:
+`autoisa_direct_ci_varmul.c`. Since step 11 the engine unit testbench (`cdfg_tb.sv`) runs the
+protocol matrix (kill queued / running / done cycle / buffered, backpressure 1/2/4/8,
+queue-full, commit gate, randomized), every ordered pair back to back and a mixed stream for
+every table index, with result and latency from `cdfg_ref_pkg.sv`, which the generator makes
+from the table's `reference` and `latency` (latency is computed modulo 2^XLEN and must be
+1..65535 cycles, decision 19). A new CDFG needs no unit-testbench change except the checker
+`bind`. Its sections 1-17 (664 checks, printed as a subtotal) stay unchanged (decision 20).
+Documents:
 
 - `AUTOISA_DIRECT_CI_TUTORIAL.md` (spec), `AUTOISA_DIRECT_CI_DESIGN.md`, `AUTOISA_DIRECT_CI_RESULTS.md` — Phase 1
 - `AUTOISA_DIRECT_CI_PHASE2_PLAN.md` — Phase 2 plan and current status (configuration-driven CDFG providers)
