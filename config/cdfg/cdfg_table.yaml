@@ -5,9 +5,10 @@
 #     python3 util/gen_cdfg_cfg.py            # rewrite the generated files
 #     python3 util/gen_cdfg_cfg.py --check    # fail if they are stale
 #
-# turns this file into core/cvxif_example/include/cdfg_cfg_pkg.sv (table, decoder)
-# and core/cvxif_example/cdfg_prov_bank.sv (provider instances). Never edit the
-# generated files by hand. Plan and status: AUTOISA_DIRECT_CI_PHASE2_PLAN.md.
+# turns this file into core/cvxif_example/include/cdfg_cfg_pkg.sv (table, decoder),
+# core/cvxif_example/cdfg_prov_bank.sv (provider instances) and, for testbenches
+# only, verif/tb/cvxif_cdfg/cdfg_ref_pkg.sv (reference and latency as functions).
+# Never edit the generated files by hand. Plan and status: AUTOISA_DIRECT_CI_PHASE2_PLAN.md.
 #
 # ---------------------------------------------------------------------------
 # Encoding of the CDFG class (one major opcode, cdfg_id in funct3)
@@ -54,7 +55,10 @@
 #   latency       engine cycles from dispatch to done, as an expression (may use
 #                 operands for data-dependent latency). It describes the
 #                 provider's timing for every value in `values`; it does not
-#                 set it (the provider RTL does).
+#                 set it (the provider RTL does). Arithmetic is modulo 2^XLEN,
+#                 as for reference; the generator requires 1..65535 cycles for
+#                 every legal parameter value with the operands at 0, 1 and
+#                 all-ones, at XLEN 32 and 64.
 #                 Expressions: integer constants, names, + - * & | ^ << >>,
 #                 unary - ~, bitlen(x) (the number of bits needed to write x,
 #                 0 for 0), and `x if a <cmp> b else y` with exactly one

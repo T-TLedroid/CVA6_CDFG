@@ -7,6 +7,8 @@ for the schema), validates it, checks that every provider it names exists in
 core/cvxif_example/, and writes
   core/cvxif_example/include/cdfg_cfg_pkg.sv  (table, decoder, trace names)
   core/cvxif_example/cdfg_prov_bank.sv        (one provider instance per CDFG)
+  verif/tb/cvxif_cdfg/cdfg_ref_pkg.sv         (testbench only: the reference and
+                                               latency expressions as functions)
 
     python3 util/gen_cdfg_cfg.py            # (re)generate
     python3 util/gen_cdfg_cfg.py --check    # exit 1 if a committed file is stale
@@ -28,10 +30,16 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_YAML = os.path.join(REPO, "config", "cdfg", "cdfg_table.yaml")
 DEFAULT_SV = os.path.join(REPO, "core", "cvxif_example", "include", "cdfg_cfg_pkg.sv")
 DEFAULT_BANK = os.path.join(REPO, "core", "cvxif_example", "cdfg_prov_bank.sv")
+DEFAULT_REF = os.path.join(REPO, "verif", "tb", "cvxif_cdfg", "cdfg_ref_pkg.sv")
 PROVIDER_DIR = os.path.join(REPO, "core", "cvxif_example")
 
 SCHEMA_VERSION = 1
-XLEN_FOR_CHECKS = 32
+XLENS_FOR_CHECKS = (32, 64)   # the validator evaluates the expressions at both
+# A latency outside 1..MAX_LATENCY at a sampled point is rejected. Latency is
+# register arithmetic (modulo 2^XLEN, like the reference), so a negative value
+# wraps to a large one; the bound catches it.
+MAX_LATENCY = 65535
+M64 = (1 << 64) - 1
 
 # The CVA6 decoder routes instr[31:27] to the CV-X-IF rs3 port only for these
 # opcodes (core/decoder.sv, imm_select); any other opcode gets the rd field.
@@ -186,7 +194,9 @@ def expr_names(where, text):
 
 def eval_expr(text, env, xlen=None):
     """Evaluate a validated expression. With xlen, every intermediate value is
-    reduced modulo 2**xlen (register arithmetic), so comparisons are unsigned."""
+    reduced modulo 2**xlen (register arithmetic), so comparisons are unsigned,
+    and a shift by xlen or more gives 0 (as in SystemVerilog). Without xlen,
+    integers are unbounded and a shift by more than 64 is an error."""
     wrap = (lambda v: v & ((1 << xlen) - 1)) if xlen else (lambda v: v)
 
     def ev(node):
@@ -205,11 +215,59 @@ def eval_expr(text, env, xlen=None):
             taken = _CMPOPS[type(cond.ops[0])](ev(cond.left), ev(cond.comparators[0]))
             return ev(node.body) if taken else ev(node.orelse)
         lhs, rhs = ev(node.left), ev(node.right)
-        if isinstance(node.op, (ast.LShift, ast.RShift)) and rhs > 64:
-            raise CfgError(f"shift by {rhs} in {text!r}")
+        if isinstance(node.op, (ast.LShift, ast.RShift)):
+            if xlen and rhs >= xlen:
+                return 0          # lhs < 2**xlen: every bit leaves the register
+            if rhs > 64:
+                raise CfgError(f"shift by {rhs} in {text!r}")
         return wrap(_BINOPS[type(node.op)](lhs, rhs))
 
     return ev(ast.parse(text, mode="eval"))
+
+
+def eval_latency(c, env, xlen):
+    """A CDFG's latency for one job: register arithmetic at xlen, like the
+    reference (Phase-2 decision 19)."""
+    return eval_expr(c["latency"], env, xlen)
+
+
+def sv_expr(text, names):
+    """SystemVerilog for a validated expression, computing exactly what
+    eval_expr(text, env, xlen) computes: every value is a logic [63:0] reduced
+    modulo 2**xlen by cdfg_w() (xlen 1..64, a variable in scope), comparisons
+    are unsigned, and a shift by xlen or more gives 0. names maps each name to
+    an SV expression of type logic [63:0]."""
+    def tr(node):
+        if isinstance(node, ast.Expression):
+            return tr(node.body)
+        if isinstance(node, ast.Constant):
+            return f"cdfg_w(64'h{node.value & M64:x}, xlen)"
+        if isinstance(node, ast.Name):
+            return f"cdfg_w({names[node.id]}, xlen)"
+        if isinstance(node, ast.UnaryOp):
+            op = {ast.USub: "-", ast.Invert: "~"}[type(node.op)]
+            return f"cdfg_w({op}{tr(node.operand)}, xlen)"
+        if isinstance(node, ast.Call):   # bitlen(), the only function
+            return f"cdfg_w(cdfg_{node.func.id}({tr(node.args[0])}), xlen)"
+        if isinstance(node, ast.IfExp):
+            cond = node.test
+            op = {ast.Lt: "<", ast.LtE: "<=", ast.Gt: ">", ast.GtE: ">=", ast.Eq: "==",
+                  ast.NotEq: "!="}[type(cond.ops[0])]
+            return (f"(({tr(cond.left)} {op} {tr(cond.comparators[0])}) ? {tr(node.body)}"
+                    f" : {tr(node.orelse)})")
+        op = {ast.Add: "+", ast.Sub: "-", ast.Mult: "*", ast.BitAnd: "&", ast.BitOr: "|",
+              ast.BitXor: "^", ast.LShift: "<<", ast.RShift: ">>"}[type(node.op)]
+        return f"cdfg_w({tr(node.left)} {op} {tr(node.right)}, xlen)"
+
+    return tr(ast.parse(text, mode="eval"))
+
+
+def param_values(c):
+    """Every legal parameter-field value of a CDFG (the product of each
+    parameter's values, packed LSB-first), in a fixed order; [0] without
+    parameters."""
+    return [sum(v << p["lsb"] for p, v in zip(c["params"], vals))
+            for vals in itertools.product(*[p["values"] for p in c["params"]])]
 
 
 # --------------------------------------------------------------------------
@@ -332,17 +390,24 @@ def _validate_cdfg(where, raw, cls):
             raise CfgError(f"{where}.{key}: unknown name(s) {', '.join(sorted(used - set(names)))}"
                            f" in {raw[key]!r} (known: {', '.join(names) or 'none'})")
         c[key] = raw[key].strip()
-    # Latency must be at least one cycle for every legal parameter combination
-    # (operands sampled at a few corner values).
-    full = (1 << XLEN_FOR_CHECKS) - 1
-    for pvals in itertools.product(*[p["values"] for p in c["params"]]):
-        for sample in (0, 1, full):
-            env = {op["name"]: sample for op in c["operands"]}
-            env.update({p["name"]: v for p, v in zip(c["params"], pvals)})
-            if eval_expr(c["latency"], env) < 1:
-                raise CfgError(f"{where}.latency: {c['latency']!r} is below 1 cycle for {env}")
-            if c["reference"] is not None:
-                eval_expr(c["reference"], env, XLEN_FOR_CHECKS)
+    # Latency must be 1..MAX_LATENCY cycles for every legal parameter combination
+    # (operands sampled at a few corner values, at XLEN 32 and 64).
+    for xlen in XLENS_FOR_CHECKS:
+        full = (1 << xlen) - 1
+        for pvals in itertools.product(*[p["values"] for p in c["params"]]):
+            for sample in (0, 1, full):
+                env = {op["name"]: sample for op in c["operands"]}
+                env.update({p["name"]: v for p, v in zip(c["params"], pvals)})
+                lat = eval_latency(c, env, xlen)
+                if lat < 1:
+                    raise CfgError(f"{where}.latency: {c['latency']!r} is below 1 cycle for "
+                                   f"{env} at XLEN {xlen}")
+                if lat > MAX_LATENCY:
+                    raise CfgError(f"{where}.latency: {c['latency']!r} is {lat} cycles for {env}"
+                                   f" at XLEN {xlen}, above {MAX_LATENCY} (latency is modulo"
+                                   " 2^XLEN, so a negative value wraps to a large one)")
+                if c["reference"] is not None:
+                    eval_expr(c["reference"], env, xlen)
 
     # ---- class encoding --------------------------------------------------
     # Parameter-field bits the CDFG does not declare must be zero. When rs3 is
@@ -659,6 +724,104 @@ def render_bank(table, yaml_rel="config/cdfg/cdfg_table.yaml"):
     return "\n".join(out) + "\n"
 
 
+def render_ref(table, yaml_rel="config/cdfg/cdfg_table.yaml"):
+    """Testbench package: each CDFG's reference and latency as SystemVerilog
+    functions (sv_expr), and its legal parameter-field values (param_values)."""
+    cdfgs = table["cdfgs"]
+    out = []
+    w = out.append
+
+    def names_of(c):
+        m = {op["name"]: op["reg"] for op in c["operands"]}
+        for p in c["params"]:
+            m[p["name"]] = f"64'(param[{p['lsb'] + p['width'] - 1}:{p['lsb']}])"
+        return m
+
+    def case_fn(ret, fname, what, key):
+        w(f"  function automatic {ret} {fname}(")
+        w("      input int unsigned idx, input logic [63:0] rs1, rs2, rs3,")
+        w("      input cdfg_cfg_pkg::cdfg_param_t param, input int unsigned xlen);")
+        w("    case (idx)")
+        for c in cdfgs:
+            label = f"cdfg_cfg_pkg::CDFG_IDX_{c['name'].upper()}"
+            if c[key] is None:
+                w(f"      {label}: return '0;  // {c['name']}: no {what}")
+                continue
+            w(f"      {label}:  // {c['name']}: {c[key]}")
+            w(f"        return {sv_expr(c[key], names_of(c))};")
+        w("      default: return '0;")
+        w("    endcase")
+        w("  endfunction")
+
+    w("// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0")
+    w("//")
+    w("// GENERATED FILE -- DO NOT EDIT.")
+    w(f"// Source : {yaml_rel}")
+    w("// Tool   : util/gen_cdfg_cfg.py   (python3 util/gen_cdfg_cfg.py --check verifies it)")
+    w("//")
+    w("// AutoISA Direct-CI CDFG reference model for testbenches (Phase 2, decision 18):")
+    w("// each CDFG's `reference` and `latency` expressions from the table as functions.")
+    w("// They compute what the generator's eval_expr() computes, register arithmetic")
+    w("// modulo 2^xlen (xlen 1..64; latency too, decision 19); a generator test checks")
+    w("// them against it in Verilator. Never part of the core build.")
+    w("//")
+    w("//   idx  name        reference / latency")
+    for i, c in enumerate(cdfgs):
+        w(f"//   {i:<4} {c['name']:<11} rd = {c['reference'] if c['reference'] else '-'}")
+        w(f"//   {'':<4} {'':<11} latency = {c['latency']}")
+    w("")
+    w("package cdfg_ref_pkg;")
+    w("")
+    w("  // x modulo 2^xlen.")
+    w("  function automatic logic [63:0] cdfg_w(input logic [63:0] x, input int unsigned xlen);")
+    w("    return (xlen >= 64) ? x : (x & ((64'd1 << xlen) - 64'd1));")
+    w("  endfunction")
+    w("")
+    w("  // The number of bits needed to write x, 0 for 0 (the table's bitlen()).")
+    w("  function automatic logic [63:0] cdfg_bitlen(input logic [63:0] x);")
+    w("    for (int i = 63; i >= 0; i--) if (x[i]) return 64'(i + 1);")
+    w("    return 64'd0;")
+    w("  endfunction")
+    w("")
+    w("  // The value a CDFG writes to rd, modulo 2^xlen. rs1..rs3 are the operand")
+    w("  // registers, param the parameter field as the engine passes it to the provider.")
+    case_fn("logic [63:0]", "cdfg_ref_result", "writeback", "reference")
+    w("")
+    w("  // Engine cycles from dispatch to done for one job; the same arguments.")
+    case_fn("logic [63:0]", "cdfg_ref_latency", "latency", "latency")
+    w("")
+    w("  // The legal parameter-field values of a CDFG: cdfg_param_val(idx, k) for")
+    w("  // k < cdfg_nb_param_vals(idx) (the product of each parameter's values).")
+    w("  function automatic int unsigned cdfg_nb_param_vals(input int unsigned idx);")
+    w("    case (idx)")
+    for c in cdfgs:
+        w(f"      cdfg_cfg_pkg::CDFG_IDX_{c['name'].upper()}: return {len(param_values(c))};")
+    w("      default: return 0;")
+    w("    endcase")
+    w("  endfunction")
+    w("")
+    w("  function automatic cdfg_cfg_pkg::cdfg_param_t cdfg_param_val(input int unsigned idx,")
+    w("                                                               input int unsigned k);")
+    w("    case (idx)")
+    pw = table["class"]["param_width"]
+    for c in cdfgs:
+        vals = param_values(c)
+        w(f"      cdfg_cfg_pkg::CDFG_IDX_{c['name'].upper()}: begin")
+        w(f"        cdfg_cfg_pkg::cdfg_param_t v[{len(vals)}];")
+        items = [f"{pw}'h{v:x}" for v in vals]
+        rows = [items[i:i + 8] for i in range(0, len(items), 8)]
+        sep = ",\n" + " " * 14
+        w("        v = '{" + sep.join(", ".join(r) for r in rows) + "};")
+        w("        return v[k];")
+        w("      end")
+    w("      default: return '0;")
+    w("    endcase")
+    w("  endfunction")
+    w("")
+    w("endpackage")
+    return "\n".join(out) + "\n"
+
+
 def render_list(table):
     cls = table["class"]
     lines = [f"class {cls['name']}: opcode {cls['opcode_name']} (7'b{cls['opcode']:07b}), "
@@ -678,6 +841,8 @@ def main(argv=None):
     ap.add_argument("--yaml", default=DEFAULT_YAML, help="configuration table")
     ap.add_argument("--sv-out", default=DEFAULT_SV, help="generated SystemVerilog package")
     ap.add_argument("--bank-out", default=DEFAULT_BANK, help="generated provider bank")
+    ap.add_argument("--ref-out", default=DEFAULT_REF,
+                    help="generated testbench reference package")
     ap.add_argument("--check", action="store_true",
                     help="do not write; exit 1 if a generated file is missing or stale")
     ap.add_argument("--list", action="store_true", help="print the table and exit")
@@ -700,7 +865,8 @@ def main(argv=None):
     n = len(table["cdfgs"])
     rc = 0
     for path, text in ((args.sv_out, render_sv(table, yaml_rel)),
-                       (args.bank_out, render_bank(table, yaml_rel))):
+                       (args.bank_out, render_bank(table, yaml_rel)),
+                       (args.ref_out, render_ref(table, yaml_rel))):
         rel = os.path.relpath(path, REPO)
         old = None
         if os.path.exists(path):

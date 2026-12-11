@@ -8,9 +8,10 @@
     python3 util/test_gen_cdfg_cfg.py --emit-mutation NAME OUT.sv
 
 The tests cover: the committed table and its derived encodings; the generated
-package and provider bank (current, one instance per CDFG on its own index, every
-provider file present); the validator (one negative case per rule); the
-assembler round trip of every .insn template
+package, provider bank and testbench reference package (current, one instance per
+CDFG on its own index, every provider file present); the validator (one negative
+case per rule); the reference package against eval_expr() in Verilator, at XLEN
+32 and 64; the assembler round trip of every .insn template
 and of the legacy and class-encoded (<mnemonic>_cls) macros in cvxif_macros.h; and
 the latency expressions against the measured latency CSVs (CDFGs whose latency
 depends on an operand are checked against their own test's vectors instead).
@@ -27,7 +28,9 @@ import glob
 import io
 import itertools
 import os
+import random
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -124,6 +127,8 @@ NEGATIVE = [
      lambda r: _extra(r, latency="bitlen(b)"), "below 1 cycle"),
     ("latency below one cycle", lambda r: by_name(r, "delay").update(latency="lat_sel"),
      "below 1 cycle"),
+    ("negative latency, which wraps above the bound",
+     lambda r: by_name(r, "delay").update(latency="lat_sel - 1"), "above 65535"),
     ("writeback without reference", lambda r: by_name(r, "delay").pop("reference"),
      "'reference' is required"),
     ("alias not 32 bits",
@@ -248,6 +253,10 @@ def test_generated_file_is_current():
     assert bank == g.render_bank(g.validate(raw_table())), "rendering is not deterministic"
     with open(g.DEFAULT_BANK, encoding="utf-8") as f:
         assert f.read() == bank, "cdfg_prov_bank.sv is stale; run python3 util/gen_cdfg_cfg.py"
+    ref = g.render_ref(g.validate(raw_table()))
+    assert ref == g.render_ref(g.validate(raw_table())), "rendering is not deterministic"
+    with open(g.DEFAULT_REF, encoding="utf-8") as f:
+        assert f.read() == ref, "cdfg_ref_pkg.sv is stale; run python3 util/gen_cdfg_cfg.py"
     quiet = io.StringIO()
     with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(quiet), \
             contextlib.redirect_stderr(quiet):
@@ -267,6 +276,13 @@ def test_generated_file_is_current():
             f.write(bad)
         assert g.main(["--check", "--bank-out", stale]) == 1, "--check accepted a stale bank"
         assert g.main(["--check", "--bank-out", os.path.join(d, "missing.sv")]) == 1
+        stale = os.path.join(d, "ref.sv")
+        bad = ref.replace("return cdfg_w(rs1, xlen);", "return cdfg_w(rs2, xlen);")
+        assert bad != ref, "stale-reference corruption did not apply"
+        with open(stale, "w", encoding="utf-8") as f:
+            f.write(bad)
+        assert g.main(["--check", "--ref-out", stale]) == 1, "--check accepted a stale reference"
+        assert g.main(["--check", "--ref-out", os.path.join(d, "missing.sv")]) == 1
 
 
 def test_provider_bank():
@@ -367,6 +383,22 @@ def test_expressions():
         [1, 1, 2, 2, 3, 8, 9, 32]
     assert g.eval_expr("bitlen(-a)", dict(a=1), 32) == 32      # wrapped first: 2^32 - 1
     assert g.eval_expr("bitlen(a << 40)", dict(a=1), 64) == 41
+    # With xlen, a shift by xlen or more gives 0, as in SystemVerilog (decision 19);
+    # unbounded, a shift by more than 64 is an error.
+    assert g.eval_expr("a << 31", dict(a=3), 32) == 0x80000000
+    assert g.eval_expr("a << 40", dict(a=5), 32) == 0
+    assert g.eval_expr("a >> 33", dict(a=0xFFFFFFFF), 32) == 0
+    assert g.eval_expr("a << b", dict(a=1, b=100), 64) == 0
+    assert g.eval_expr("a << 64", dict(a=1)) == 1 << 64
+    try:
+        g.eval_expr("a << 65", dict(a=1))
+    except g.CfgError:
+        pass
+    else:
+        raise AssertionError("an unbounded shift by 65 was accepted")
+    # Latency is register arithmetic at XLEN, like the reference.
+    lat = {"latency": "bitlen(~b)"}
+    assert (g.eval_latency(lat, dict(b=0), 32), g.eval_latency(lat, dict(b=0), 64)) == (32, 64)
 
 
 def _toolchain():
@@ -501,7 +533,7 @@ def test_latency_matches_measured_csv():
                 c = by_trace[row[0]]
                 assert len(c["params"]) <= 1, c["name"]
                 env = {p["name"]: int(row[1]) for p in c["params"]}
-                got = g.eval_expr(c["latency"], env)
+                got = g.eval_latency(c, env, 32)
                 assert got == float(row[2]), (path, row, got)
                 rows += 1
                 seen.add((c["name"], int(row[1])))
@@ -590,18 +622,167 @@ def test_data_dependent_latency_matches_measured_csv():
             env = dict(zip(names, ops))
             ref = g.eval_expr(c["reference"], env, xlen=32)
             assert result == ref, (c["name"], case, [hex(v) for v in ops], hex(result), hex(ref))
-            want = g.eval_expr(c["latency"], env, xlen=32)
+            want = g.eval_latency(c, env, 32)
             assert lat == want, (c["name"], case, [hex(v) for v in ops], lat, want)
         summary.append(f"{c['name']}: {len(lats)} jobs, latencies {min(lats)}..{max(lats)}"
                        f" ({len(set(lats))} distinct)")
     return "; ".join(summary)
 
 
+# Expressions over a, b, c for test_ref_pkg_matches_eval, beyond the table's: every
+# operator, wrap-around, unary minus and not, shifts at the register boundary,
+# bitlen() at 0 and all-ones, every comparison, constants above 2^64.
+SYNTHETIC = [
+    "a + b", "a - b", "a * b", "a & b", "a | b", "a ^ b", "a << b", "a >> b",
+    "-a", "~a", "~a & 15", "-(a - b)", "(-a) >> 1", "(a + b) >> 1", "(a * b) >> 3",
+    "a << 0", "a << 31", "a << 32", "a << 33", "a << 63", "a << 64",
+    "a >> 0", "a >> 31", "a >> 32", "a >> 33", "a >> 63", "a >> 64", "1 << a",
+    "bitlen(a)", "bitlen(0)", "bitlen(~0)", "bitlen(-a)", "bitlen(a << 40)", "bitlen(a - b)",
+    "a if b < c else c", "a if b <= c else c", "a if b > c else c", "a if b >= c else c",
+    "a if b == c else c", "a if b != c else c", "1 if -a > b else 0",
+    "((a * b) + c) ^ (a + c)", "18446744073709551617 + a", "0xFFFFFFFFFFFFFFFF * a",
+    "bitlen(b) if b != 0 else 1", "3 * (1 << (a & 3)) + bitlen(c >> 7)",
+]
+
+
+def _verilator():
+    for cand in (os.environ.get("VERILATOR"),
+                 os.path.join(REPO, "tools", "verilator-v5.008", "bin", "verilator"),
+                 shutil.which("verilator")):
+        if cand and os.access(cand, os.X_OK):
+            return cand
+    raise Skip("verilator not found")
+
+
+def _bl_draw(rng, xlen):
+    """A value whose bit length is uniform over 0..xlen."""
+    bl = rng.randint(0, xlen)
+    return 0 if bl == 0 else rng.getrandbits(bl - 1) | (1 << (bl - 1))
+
+
+def test_ref_pkg_matches_eval():
+    """The generated testbench reference package (cdfg_ref_pkg.sv) computes what
+    eval_expr() computes, at XLEN 32 and 64: every table CDFG for every legal
+    parameter value with corner operands (0, 1, all-ones, top bit) and 500
+    draws whose bit length is uniform, the legal parameter values themselves,
+    and SYNTHETIC through the same translator. Built and run in Verilator."""
+    vl = _verilator()
+    table = g.validate(raw_table())
+    rng = random.Random(11)
+    vecs = []   # (kind, idx, a, b, c, param, xlen, expected); kind 0 result, 1 latency,
+    #             2 synthetic, 3 parameter value (a = k), 4 number of parameter values
+    for xlen in (32, 64):
+        mask = (1 << xlen) - 1
+        corners = (0, 1, mask, 1 << (xlen - 1))
+        for idx, c in enumerate(table["cdfgs"]):
+            pvs = g.param_values(c)
+            slots = [g.REGS.index(op["reg"]) for op in c["operands"]]
+
+            def add(ops, pv):
+                env = {op["name"]: ops[s] for op, s in zip(c["operands"], slots)}
+                env.update({p["name"]: (pv >> p["lsb"]) & ((1 << p["width"]) - 1)
+                            for p in c["params"]})
+                ref = g.eval_expr(c["reference"], env, xlen) if c["reference"] else 0
+                vecs.append((0, idx, *ops, pv, xlen, ref))
+                vecs.append((1, idx, *ops, pv, xlen, g.eval_latency(c, env, xlen)))
+
+            for pv in pvs:
+                for combo in itertools.product(corners, repeat=len(slots)):
+                    ops = [rng.getrandbits(xlen) for _ in range(3)]   # unread slots: noise
+                    for s, v in zip(slots, combo):
+                        ops[s] = v
+                    add(ops, pv)
+            for _ in range(500):
+                ops = [_bl_draw(rng, xlen) for _ in range(3)]
+                add(ops, rng.choice(pvs))
+            if xlen == 32:
+                vecs.append((4, idx, 0, 0, 0, 0, xlen, len(pvs)))
+                vecs.extend((3, idx, k, 0, 0, 0, xlen, v) for k, v in enumerate(pvs))
+    n_table = len(vecs)
+    for xlen in (32, 64):
+        mask = (1 << xlen) - 1
+        pool = [0, 1, 2, 3, 5, 7, 31, 32, 33, 63, 64, 65, 100, mask, mask - 1, 1 << (xlen - 1)]
+        for k, e in enumerate(SYNTHETIC):
+            for a in pool:
+                for b in pool:
+                    c_ = rng.choice(pool + [rng.getrandbits(xlen)])
+                    vecs.append((2, k, a, b, c_, 0, xlen,
+                                 g.eval_expr(e, dict(a=a, b=b, c=c_), xlen)))
+            for _ in range(40):
+                a, b, c_ = (_bl_draw(rng, xlen) for _ in range(3))
+                vecs.append((2, k, a, b, c_, 0, xlen, g.eval_expr(e, dict(a=a, b=b, c=c_), xlen)))
+    names = {"a": "a", "b": "b", "c": "c"}
+    syn = ["package ref_syn_pkg;", "  import cdfg_ref_pkg::*;",
+           "  function automatic logic [63:0] syn(input int unsigned k,",
+           "      input logic [63:0] a, b, c, input int unsigned xlen);", "    case (k)"]
+    syn += [f"      {k}: return {g.sv_expr(e, names)};  // {e}" for k, e in enumerate(SYNTHETIC)]
+    syn += ["      default: return '0;", "    endcase", "  endfunction", "endpackage", ""]
+    with tempfile.TemporaryDirectory() as d:
+        mem = os.path.join(d, "vectors.hex")
+        with open(mem, "w", encoding="utf-8") as f:
+            for v in vecs:
+                f.write("".join(f"{x & g.M64:016x}\n" for x in v))
+        with open(os.path.join(d, "cdfg_ref_pkg.sv"), "w", encoding="utf-8") as f:
+            f.write(g.render_ref(table))
+        with open(os.path.join(d, "ref_syn_pkg.sv"), "w", encoding="utf-8") as f:
+            f.write("\n".join(syn))
+        with open(os.path.join(d, "ref_check_tb.sv"), "w", encoding="utf-8") as f:
+            f.write(f"""module ref_check_tb;
+  import cdfg_ref_pkg::*;
+  import ref_syn_pkg::*;
+  localparam int unsigned N = {len(vecs)};
+  logic [63:0] mem [0:8*N-1];
+  logic [63:0] kind, idx, a, b, c, prm, xl, want, got;
+  int unsigned nfail;
+  initial begin
+    nfail = 0;
+    $readmemh("{mem}", mem);
+    for (int unsigned i = 0; i < N; i++) begin
+      kind = mem[8*i];   idx = mem[8*i+1]; a  = mem[8*i+2]; b    = mem[8*i+3];
+      c    = mem[8*i+4]; prm = mem[8*i+5]; xl = mem[8*i+6]; want = mem[8*i+7];
+      case (kind)
+        0: got = cdfg_ref_result(int'(idx), a, b, c, cdfg_cfg_pkg::cdfg_param_t'(prm), int'(xl));
+        1: got = cdfg_ref_latency(int'(idx), a, b, c, cdfg_cfg_pkg::cdfg_param_t'(prm), int'(xl));
+        2: got = syn(int'(idx), a, b, c, int'(xl));
+        3: got = 64'(cdfg_param_val(int'(idx), int'(a)));
+        default: got = 64'(cdfg_nb_param_vals(int'(idx)));
+      endcase
+      if (got !== want) begin
+        nfail++;
+        if (nfail <= 10)
+          $display("REF MISMATCH vector %0d kind %0d idx %0d a=%h b=%h c=%h param=%h xlen=%0d: got %h want %h",
+                   i, kind, idx, a, b, c, prm, xl, got, want);
+      end
+    end
+    $display("REF CHECK %0d vectors, %0d mismatches", N, nfail);
+    $finish;
+  end
+endmodule
+""")
+        obj = os.path.join(d, "obj")
+        build = subprocess.run(
+            [vl, "--binary", "-j", "4", "-Mdir", obj, "--top-module", "ref_check_tb",
+             os.path.join(REPO, "core", "cvxif_example", "include", "cdfg_cfg_pkg.sv"),
+             os.path.join(d, "cdfg_ref_pkg.sv"), os.path.join(d, "ref_syn_pkg.sv"),
+             os.path.join(d, "ref_check_tb.sv"), "-Wno-fatal", "-Wno-WIDTH", "-Wno-UNUSED",
+             "-Wno-DECLFILENAME", "-CFLAGS", "-O0"],
+            capture_output=True, text=True)
+        assert build.returncode == 0, "Verilator build failed:\n" + build.stderr[-3000:]
+        run = subprocess.run([os.path.join(obj, "Vref_check_tb")], capture_output=True, text=True)
+        out = run.stdout + run.stderr
+    m = re.search(r"REF CHECK (\d+) vectors, (\d+) mismatches", out)
+    assert m and int(m.group(1)) == len(vecs), "the reference check did not finish:\n" + out[-2000:]
+    assert m.group(2) == "0", "the reference package disagrees with eval_expr:\n" + \
+        "\n".join(l for l in out.splitlines() if "MISMATCH" in l)
+    return (f"{len(vecs)} vectors at XLEN 32 and 64: {n_table} for the table, "
+            f"{len(vecs) - n_table} for {len(SYNTHETIC)} synthetic expressions")
+
+
 TESTS = [test_table_values, test_generated_file_is_current, test_provider_bank,
          test_provider_files, test_negative_cases, test_mutations_are_valid_and_distinct,
          test_expressions, test_insn_templates_assemble, test_legacy_macros_assemble,
          test_class_macros_assemble, test_latency_matches_measured_csv,
-         test_data_dependent_latency_matches_measured_csv]
+         test_data_dependent_latency_matches_measured_csv, test_ref_pkg_matches_eval]
 
 
 def main(argv):
