@@ -22,6 +22,11 @@
 # Any other count stops the run. --ref-patch none compares against the plain
 # reference.
 #
+# Since Phase-2 step 10 the working tree's event lines end with "cdfg_id=<n>
+# job_seq=<n>". The comparison drops that suffix (decision 17); on the Phase-2
+# side cdfg_events_to_csv.py check tests the two fields, and a failure turns the
+# test's verdict into TRACE-CHECK.
+#
 #   bash verif/regress/autoisa_direct_ci_phase1_diff.sh
 #        [--targets "cv32a65x ..."] [--tests "cvxif_delay ..."] [--ref <commit>]
 #        [--ref-patch step-r|none]
@@ -82,6 +87,7 @@ MODEL="$REPO/work-ver/Variane_testharness"
 TRACE="$REPO/verif/sim/trace_rvfi_hart_00.dasm"
 FINGERPRINT="CDFG DECODE CLAIMED TWICE"      # 7c's run-time check: Phase-2 RTL only
 ENGINE_MARK="[cdfg] ACCEPT"                  # the engine's CDFG_EVENT_TRACE line, both versions
+CONV="$REPO/verif/tests/custom/cv_xif/cdfg_events_to_csv.py"   # event-line reader and checker
 HWCFG="$REPO/core/include/hwconfig_config_pkg.sv"
 
 # target_spec <token>: CTARGET = cva6.py --target, CFG = config package (TARGET_CFG)
@@ -271,11 +277,19 @@ run_test() {
   CYC[$key]=$( [ -f "$L" ] && grep -oE 'after [0-9]+ cycles' "$L" | tail -1 | grep -oE '[0-9]+')
   if [ -s "$TRACE" ]; then
     cp "$TRACE" "$D/$t$sfx.trace"
-    # An event line can be interleaved with the testbench's final line, which names the
-    # output directory (phase1 vs phase2): normalise that path before comparing.
-    [ -f "$L" ] && grep -F '[cdfg]' "$L" | sed "s#$OUT_REL/$T\.$V/#<out>/#g" > "$D/$t$sfx.events"
-    [ -f "$D/$t$sfx.events" ] || : > "$D/$t$sfx.events"
+    # The [cdfg] lines, without the cdfg_id / job_seq suffix that only Phase 2 prints
+    # (step 10, decision 17). The testbench's final line can split an event line
+    # wherever stdout was last flushed, which differs between the two versions once
+    # their lines differ in length: the converter's reader rejoins such a line.
+    : > "$D/$t$sfx.events"
+    [ -f "$L" ] && { python3 "$CONV" lines --strip "$L" > "$D/$t$sfx.events" 2> "$D/$t$sfx.events.err" ||
+                     echo "EVENT LINES COULD NOT BE READ" >> "$D/$t$sfx.events"; }
     if [ "$rc" = 124 ]; then VER[$key]=TIMEOUT; else VER[$key]=${M:-NO-MARKER}; fi
+    # Phase 2: the two fields themselves (cdfg_events_to_csv.py check).
+    if [ "$V" != phase1 ] && [ "${VER[$key]}" = SUCCESS ] &&
+       ! python3 "$CONV" check "$L" > "$D/$t$sfx.check" 2>&1; then
+      VER[$key]=TRACE-CHECK
+    fi
   elif [ "$rc" = 124 ]; then
     VER[$key]=TIMEOUT
   elif [ ! -f "$L" ]; then

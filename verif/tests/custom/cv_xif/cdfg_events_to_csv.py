@@ -5,14 +5,17 @@ cdfg_events_to_csv.py -- AutoISA Direct-CI report generator (Task 6).
 Turns two kinds of simulation output into CSV reports:
 
   1. Engine event trace: lines like
-         [cdfg] ACCEPT  cyc=938 id=1 rd=13 op=DELAY lat=4
-         [cdfg] DISPAT  cyc=939 id=1
-         [cdfg] DONE    cyc=955 id=1 engine_lat=16
-         [cdfg] RESULT  cyc=956 id=1
+         [cdfg] ACCEPT  cyc=938 id=1 rd=13 op=DELAY lat=4 cdfg_id=1 job_seq=57
+         [cdfg] DISPAT  cyc=939 id=1 cdfg_id=1 job_seq=57
+         [cdfg] DONE    cyc=955 id=1 engine_lat=16 cdfg_id=1 job_seq=57
+         [cdfg] RESULT  cyc=956 id=1 cdfg_id=1 job_seq=57
      (printed by cdfg_engine.sv when built with +define+CDFG_EVENT_TRACE; they
-     land in the Verilator stdout captured in <test>.cv32a65x.log.iss)
+     land in the Verilator stdout captured in <test>.cv32a65x.log.iss). Since
+     Phase-2 step 10 every line ends with cdfg_id and job_seq; job_seq numbers
+     the ACCEPT lines and, unlike id (the core's transaction id), is never reused.
      -> events.csv   (one row per event: event,cycle,hartid,id,rd,op,lat,engine_lat)
      -> latency.csv  (one row per job: op,lat,engine_lat,queue_wait,end_to_end)
+     The trace is checked first (see check_trace); nothing is written if it fails.
 
   2. Overlap / distance-to-consumer sweep: the results[] array written by
      autoisa_direct_ci_overlap.S, read back from the commit trace via nm+grep.
@@ -21,6 +24,10 @@ Turns two kinds of simulation output into CSV reports:
 Usage:
   cdfg_events_to_csv.py events  <sim.log.iss> [events.csv] [latency.csv]
   cdfg_events_to_csv.py overlap <test.o> <commit-trace.log> [overlap.csv]
+  cdfg_events_to_csv.py check   <log> [--complete]   check the trace (exit 1 if not)
+  cdfg_events_to_csv.py lines   <log> [--strip]      the [cdfg] lines, split lines
+                                                     rejoined; --strip drops the
+                                                     cdfg_id / job_seq suffix
 
 The commit-trace lines look like:  "mem 0x80001234 0x00000014"
 """
@@ -38,9 +45,20 @@ EV_RE = re.compile(
 )
 MEM_RE = re.compile(r"mem\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)")
 # A complete event line, nothing else on it.
+# The cdfg_id / job_seq suffix (Phase-2 step 10) is optional here so that logs of
+# the Phase-1 RTL rejoin too (the step-8 differential); check_trace requires it.
 EV_FULL_RE = re.compile(
     r"\[cdfg\]\s+(?:ACCEPT|DISPAT|DONE|RESULT)\s+cyc=\d+\s+id=\d+"
-    r"(?:\s+rd=\d+\s+op=\w+\s+lat=\d+)?(?:\s+engine_lat=\d+)?\s*")
+    r"(?:\s+rd=\d+\s+op=\w+\s+lat=\d+)?(?:\s+engine_lat=\d+)?"
+    r"(?:\s+cdfg_id=\d+\s+job_seq=\d+)?\s*")
+# One event line of the current format, from its "[cdfg] " tag to the end.
+EV_LINE_RE = re.compile(
+    r"\[cdfg\] (ACCEPT|DISPAT|DONE|RESULT) +cyc=(\d+) id=(\d+)"
+    r"(?: rd=(\d+) op=(\w+) lat=(\d+))?(?: engine_lat=(\d+))?"
+    r" cdfg_id=(\d+) job_seq=(\d+)")
+# The suffix, as the equivalence stage and the differential strip it.
+SUFFIX_RE = re.compile(r" cdfg_id=\d+ job_seq=\d+$")
+STAGES = ("ACCEPT", "DISPAT", "DONE", "RESULT")   # a job's events, in this order
 # The testbench's end-of-run message (corev_apu/tb/ariane_tb.cpp, on stderr):
 # "<elf> *** SUCCESS *** (tohost = 0) after N cycles". The [cdfg] lines go to
 # stdout, which is block-buffered into the same log, so once a test prints more
@@ -116,7 +134,110 @@ def parse_events(log_path):
     return events, jobs
 
 
+def cdfg_lines(log_path):
+    """The log's [cdfg] event lines (split lines rejoined), from the tag on."""
+    out = []
+    for line in _log_lines(log_path):
+        k = line.find("[cdfg] ")
+        if k >= 0:
+            out.append(line[k:].rstrip())
+    return out
+
+
+def check_trace(lines, complete=False):
+    """Check the cdfg_id / job_seq fields of an event trace (Phase-2 plan §4.5).
+
+    Rules, on any trace (random stimulus with kills, duplicate live ids and
+    issue into a full queue included):
+      1. every line is a complete event line ending with cdfg_id and job_seq;
+      2. ACCEPT job_seqs are 0, 1, 2, ... in line order;
+      3. each DISPAT, DONE and RESULT names an accepted job_seq, and a job's
+         events come in the order ACCEPT, DISPAT, DONE, RESULT, at most once
+         each (a killed or dropped job stops early);
+      4. id and cdfg_id equal those of the job's ACCEPT;
+      5. DONE's engine_lat is its cycle minus the cycle of the job's DISPAT;
+      6. DISPAT, DONE and RESULT job_seqs each strictly increase (one engine
+         slot, in order).
+    With complete=True (full-core latency tests: no kills) also:
+      7. every job reached RESULT;
+      8. pairing by job_seq gives the same jobs as in-order pairing per id.
+    Returns (errors, number of jobs)."""
+    errors = []
+    jobs = {}                       # job_seq -> {"id", "cdfg_id", "stage", <event>: cycle}
+    last = {ev: -1 for ev in STAGES[1:]}
+    fifo = defaultdict(list)        # id -> job_seqs accepted, oldest first (rule 8)
+    for n, line in enumerate(lines, 1):
+        m = EV_LINE_RE.fullmatch(line)
+        if not m:
+            errors.append(f"line {n}: not a complete event line with cdfg_id and job_seq: {line!r}")
+            continue
+        ev, cyc, jid, _rd, _op, _lat, elat, cid, seq = m.groups()
+        cyc, jid, cid, seq = int(cyc), int(jid), int(cid), int(seq)
+        if ev == "ACCEPT":
+            if seq != len(jobs):
+                errors.append(f"line {n}: ACCEPT job_seq={seq}, expected {len(jobs)}")
+                continue
+            jobs[seq] = {"id": jid, "cdfg_id": cid, "stage": 0, "ACCEPT": cyc}
+            fifo[jid].append(seq)
+            continue
+        j = jobs.get(seq)
+        if j is None:
+            errors.append(f"line {n}: {ev} names job_seq={seq}, never accepted")
+            continue
+        stage = STAGES.index(ev)
+        if j["stage"] != stage - 1:
+            errors.append(f"line {n}: {ev} of job_seq={seq} after {STAGES[j['stage']]}")
+        j["stage"] = max(j["stage"], stage)
+        j[ev] = cyc
+        if (jid, cid) != (j["id"], j["cdfg_id"]):
+            errors.append(f"line {n}: {ev} of job_seq={seq} has id={jid} cdfg_id={cid}, "
+                          f"its ACCEPT id={j['id']} cdfg_id={j['cdfg_id']}")
+        if ev == "DONE" and "DISPAT" in j and int(elat) != cyc - j["DISPAT"]:
+            errors.append(f"line {n}: DONE of job_seq={seq} engine_lat={elat}, "
+                          f"DISPAT {j['DISPAT']} -> {cyc}")
+        if seq <= last[ev]:
+            errors.append(f"line {n}: {ev} job_seq={seq} not after the previous {ev} ({last[ev]})")
+        last[ev] = seq
+        if complete:
+            # rule 8: in-order pairing per id names the oldest job of this id that
+            # has not had this event yet (this job's own event is already recorded)
+            want = next((q for q in fifo[jid] if q == seq or ev not in jobs[q]), None)
+            if want != seq:
+                errors.append(f"line {n}: {ev} job_seq={seq}, in-order pairing per id "
+                              f"gives job_seq={want}")
+    if complete:
+        for seq, j in jobs.items():
+            if j["stage"] != len(STAGES) - 1:
+                errors.append(f"job_seq={seq} (id={j['id']}) ends at {STAGES[j['stage']]}")
+    return errors, len(jobs)
+
+
+def cmd_check(args):
+    lines = cdfg_lines(args.log)
+    errors, njobs = check_trace(lines, args.complete)
+    if errors:
+        for e in errors[:20]:
+            print(f"[cdfg_check] {args.log}: {e}")
+        print(f"[cdfg_check] FAIL: {len(errors)} error(s) in {len(lines)} lines")
+        return 1
+    print(f"[cdfg_check] PASS: {len(lines)} lines, {njobs} jobs"
+          f"{', all complete' if args.complete else ''}")
+    return 0
+
+
+def cmd_lines(args):
+    for line in cdfg_lines(args.log):
+        print(SUFFIX_RE.sub("", line) if args.strip else line)
+    return 0
+
+
 def cmd_events(args):
+    lines = cdfg_lines(args.log)
+    errors, _ = check_trace(lines, complete=True)
+    if errors:
+        for e in errors[:20]:
+            print(f"[cdfg_report] {args.log}: {e}", file=sys.stderr)
+        sys.exit(f"[cdfg_report] trace check failed ({len(errors)} error(s)); nothing written")
     events, jobs = parse_events(args.log)
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -235,11 +356,24 @@ def main():
     po.add_argument("--count", type=int, default=8)
     po.add_argument("--out-dir", default="results/autoisa_direct_ci")
 
+    pc = sub.add_parser("check", help="check the cdfg_id / job_seq fields of a trace")
+    pc.add_argument("log", help="log with [cdfg] lines (core .log.iss or testbench log)")
+    pc.add_argument("--complete", action="store_true",
+                    help="also require every job complete and id pairing = job_seq pairing")
+
+    pl = sub.add_parser("lines", help="print the [cdfg] lines, split lines rejoined")
+    pl.add_argument("log")
+    pl.add_argument("--strip", action="store_true", help="drop the cdfg_id / job_seq suffix")
+
     args = p.parse_args()
     if args.cmd == "events":
         cmd_events(args)
     elif args.cmd == "overlap":
         sys.exit(cmd_overlap(args))
+    elif args.cmd == "check":
+        sys.exit(cmd_check(args))
+    elif args.cmd == "lines":
+        sys.exit(cmd_lines(args))
 
 
 if __name__ == "__main__":

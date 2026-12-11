@@ -8,14 +8,18 @@
 # stimulus (cdfg_engine_equiv_tb.sv):
 #   * every output of the two engines is identical in every cycle;
 #   * their event traces (ACCEPT / DISPAT / DONE / RESULT, with cycle numbers and
-#     engine_lat) are identical;
+#     engine_lat) are identical. Since Phase-2 step 10 the new engine's lines also
+#     end with "cdfg_id=<n> job_seq=<n>", which the frozen engine cannot print:
+#     that suffix is stripped before the comparison (decision 17), and the two
+#     fields are checked on their own by cdfg_events_to_csv.py check (verdict
+#     TRACE CHECK);
 #   * the provider contract holds on the new engine <-> dispatcher boundary and
 #     on every provider behind the dispatcher (cdfg_prov_delay, cdfg_prov_demo,
 #     cdfg_prov_varmul; bound by the testbench);
 #   * coverage floors prove kills, commits and backpressure hit every job state.
 #
 # With --mutations (about 30 extra seconds; the regression command passes it) it
-# also proves the check has teeth: twelve deliberately broken engines /
+# also proves the check has teeth: fifteen deliberately broken engines /
 # dispatchers / providers must each be rejected in the expected way. An expected
 # contract violation may name the checker that must catch it, e.g.
 # "CONTRACT VIOLATION C3 [cdfg_prov_demo]"; without a name any checker will do.
@@ -35,6 +39,7 @@ VL="${VERILATOR:-$REPO/tools/verilator-v5.008/bin/verilator}"
 [ -x "$VL" ] || VL="$(command -v verilator || true)"
 [ -n "$VL" ] || { echo "Error: verilator not found"; exit 1; }
 PY="${PYTHON:-python3}"
+CONV="$REPO/verif/tests/custom/cv_xif/cdfg_events_to_csv.py"
 
 OBJDIR="${CDFG_EQUIV_OBJDIR:-$REPO/tools/cdfg_equiv_obj}"
 TBDIR="$REPO/verif/tb/cvxif_cdfg"
@@ -73,21 +78,27 @@ run_seed() {
     VERDICT="EQUIV MISMATCH"
   elif [ $st -ne 0 ] || ! grep -q "cdfg_equiv\] PASS" "$log"; then
     VERDICT="FAILED: $(grep -E "cdfg_equiv\]|%Error" "$log" | head -2 | tr '\n' ' ')"
-  elif ! cmp -s <(grep '^\[cdfg\] ' "$log" | cut -c8-) <(grep '^\[cdfg-ref\] ' "$log" | cut -c12-) \
+  elif ! cmp -s <(grep '^\[cdfg\] ' "$log" | cut -c8- | sed -E 's/ cdfg_id=[0-9]+ job_seq=[0-9]+$//') \
+                <(grep '^\[cdfg-ref\] ' "$log" | cut -c12-) \
        || [ "$(grep -c '^\[cdfg\] ' "$log")" -lt 1000 ]; then
     VERDICT="TRACE MISMATCH"
+  elif ! CHECK_OUT="$("$PY" "$CONV" check "$log" 2>&1)"; then
+    VERDICT="TRACE CHECK: $(echo "$CHECK_OUT" | head -1 | sed 's/^\[cdfg_check\] [^:]*: //')"
   else
     VERDICT="PASS"
     TRACE_LINES="$(grep -c '^\[cdfg\] ' "$log")"
+    CHECK_JOBS="$(echo "$CHECK_OUT" | grep -oE '[0-9]+ jobs')"
   fi
   [ "$VERDICT" = "PASS" ] || return 1
   rm -f "$log"   # the passing trace is large and reproducible
 }
 
 # verdict_matches <verdict> <expected>: equal, or <expected> names only the rule
-# ("CONTRACT VIOLATION C2") and <verdict> adds the checker that caught it.
+# ("CONTRACT VIOLATION C2") and <verdict> adds the checker that caught it, or
+# <expected> is "TRACE CHECK" and <verdict> adds the first error.
 verdict_matches() {
   [ "$1" = "$2" ] && return 0
+  [ "$2" = "TRACE CHECK" ] && [[ "$1" == "TRACE CHECK:"* ]] && return 0
   [[ "$2" != *"["* ]] && [ "${1%% \[*}" = "$2" ]
 }
 
@@ -98,8 +109,8 @@ if ! build "$OBJDIR" "${RTL[@]}"; then
 fi
 for s in $SEEDS; do
   if run_seed "$OBJDIR" "$s"; then
-    printf "  seed %-3s PASS: 300000 cycles, outputs identical, event traces identical (%s lines)\n" \
-           "$s" "$TRACE_LINES"
+    printf "  seed %-3s PASS: 300000 cycles, outputs identical, event traces identical (%s lines), cdfg_id/job_seq checked (%s)\n" \
+           "$s" "$TRACE_LINES" "$CHECK_JOBS"
   else
     printf "  seed %-3s %s  (log: %s)\n" "$s" "$VERDICT" "$OBJDIR/seed$s.log"; rc=1
   fi
@@ -114,6 +125,11 @@ if [ $MUTATIONS -eq 1 ]; then
   # NbCdfg), so each job still reaches exactly one, wrong, provider for any table
   # size; idx != i (its form up to step 9b) starts two providers at once from
   # three entries on, which cdfg_dispatch's own check stops first.
+  # The step-10 mutations break the trace fields only (TRACE CHECK). Not used:
+  # RESULT printing the engine slot's cdfg_id instead of the buffer's. It is
+  # equivalent, because the slot takes no new job while the buffer is full
+  # (eng_take_run needs bbuf_free), so the slot still holds the same job.
+  # Dropping the buffer's copy is the fault that shows (cdfg_id_buf_copy).
   while IFS='|' read -r name file want old new; do
     [ -n "$name" ] || continue
     MUT_RTL=()
@@ -150,6 +166,9 @@ ack_bcast_delay|cdfg_dispatch.sv|CONTRACT VIOLATION C3 [cdfg_prov_delay]|assign 
 ack_bcast_demo|cdfg_dispatch.sv|CONTRACT VIOLATION C3 [cdfg_prov_demo]|assign p_ack[i]   = ack_i   && !p_idle[i];|assign p_ack[i]   = ack_i   && (!p_idle[i] || i == CDFG_IDX_CDFG_DEMO);
 ack_bcast_varmul|cdfg_dispatch.sv|CONTRACT VIOLATION C3 [cdfg_prov_varmul]|assign p_ack[i]   = ack_i   && !p_idle[i];|assign p_ack[i]   = ack_i   && (!p_idle[i] || i == CDFG_IDX_VARMUL);
 trace_done|cdfg_engine.sv|TRACE MISMATCH|assign trace_done = eng_q.valid && prov_done && !eng_kill && !done_traced_q;|assign trace_done = eng_q.valid && prov_done && !done_traced_q;
+seq_stuck|cdfg_engine.sv|TRACE CHECK|if (issue_valid_i) seq_q <= seq_q + 1'b1;|if (issue_valid_i) seq_q <= seq_q;
+seq_run_copy|cdfg_engine.sv|TRACE CHECK|      eng_d.job_seq     = q0_cu.job_seq;|
+cdfg_id_buf_copy|cdfg_engine.sv|TRACE CHECK|      rbuf_d.cdfg_id     = eng_q.cdfg_id;|
 MUTATIONS
 fi
 

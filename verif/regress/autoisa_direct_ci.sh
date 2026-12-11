@@ -63,22 +63,23 @@ done
 cd "$REPO"
 
 echo "=== generating CSV reports -> results/autoisa_direct_ci/ ==="
-python3 verif/tests/custom/cv_xif/cdfg_events_to_csv.py events \
-    "$REPO/verif/sim/$D/cvxif_delay.cv32a65x.log.iss" \
-    delay_events.csv delay_latency.csv
-python3 verif/tests/custom/cv_xif/cdfg_events_to_csv.py events \
-    "$REPO/verif/sim/$D/cvxif_cdfg_demo.cv32a65x.log.iss" \
-    cdfg_events.csv cdfg_latency.csv
-python3 verif/tests/custom/cv_xif/cdfg_events_to_csv.py events \
-    "$REPO/verif/sim/$D/cvxif_cdfg_class.cv32a65x.log.iss" \
-    class_events.csv class_latency.csv
-python3 verif/tests/custom/cv_xif/cdfg_events_to_csv.py events \
-    "$REPO/verif/sim/$D/cvxif_cdfg_varmul.cv32a65x.log.iss" \
-    varmul_events.csv varmul_latency.csv
+# Each report fails the stage if it cannot be made: the converter checks the
+# trace's cdfg_id / job_seq fields first and writes nothing when they are wrong,
+# so without the rc the previous run's CSVs would stay and look current.
+csv_events() {  # csv_events <test> <events.csv> <latency.csv>
+  python3 verif/tests/custom/cv_xif/cdfg_events_to_csv.py events \
+      "$REPO/verif/sim/$D/$1.cv32a65x.log.iss" "$2" "$3" || { echo "  FAILED: CSV report of $1"; rc=1; }
+}
+csv_events cvxif_delay       delay_events.csv  delay_latency.csv
+csv_events cvxif_cdfg_demo   cdfg_events.csv   cdfg_latency.csv
+csv_events cvxif_cdfg_class  class_events.csv  class_latency.csv
+csv_events cvxif_cdfg_varmul varmul_events.csv varmul_latency.csv
 O="verif/sim/$OUTDIR/directed_tests/autoisa_direct_ci_overlap.o"
 if [ -f "$O" ]; then
   python3 verif/tests/custom/cv_xif/cdfg_events_to_csv.py overlap "$O" \
-      "$REPO/verif/sim/$D/autoisa_direct_ci_overlap.cv32a65x.log"
+      "$REPO/verif/sim/$D/autoisa_direct_ci_overlap.cv32a65x.log" || { echo "  FAILED: overlap.csv"; rc=1; }
+else
+  echo "  FAILED: overlap.csv ($O missing)"; rc=1
 fi
 
 echo "=== done (rc=$rc) ==="

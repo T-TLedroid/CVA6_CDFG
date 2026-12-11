@@ -39,8 +39,8 @@
 // into cdfg_cfg_pkg), not by a Phase-1 opcode: the coprocessor decodes the
 // instruction with cdfg_cfg_pkg::cdfg_decode() and hands over
 //   cdfg_idx   -- position in CdfgCfg; selects the provider
-//   cdfg_id    -- stable CDFG id; names the job in the ACCEPT trace and is
-//                 stored with the job for the later trace events (plan step 10)
+//   cdfg_id    -- stable CDFG id; names the job in the ACCEPT trace (op=) and
+//                 travels with it for every trace event (cdfg_id=, step 10)
 //   cdfg_param -- the instruction's parameter field, already masked by the
 //                 decoder; passed to the provider untouched.
 // The provider seen by the engine is cdfg_dispatch: it starts the provider of
@@ -116,7 +116,7 @@ module cdfg_engine
     logic             killed;       // a kill has been received for this {hartid,id}
     logic             commit_seen;  // a (non-kill) commit has been received
     cdfg_idx_t        cdfg_idx;     // provider of the job
-    cdfg_id_t         cdfg_id;      // stable CDFG id (read by no logic yet; plan step 10)
+    cdfg_id_t         cdfg_id;      // stable CDFG id (read only by the event trace)
     cdfg_param_t      cdfg_param;   // its parameter field
     hartid_t          hartid;
     id_t              id;
@@ -124,6 +124,9 @@ module cdfg_engine
     logic [XLEN-1:0]  op_a;         // rs1
     logic [XLEN-1:0]  op_b;         // rs2
     logic [XLEN-1:0]  op_c;         // rs3 (zero unless NrRgprPorts >= 3)
+`ifdef CDFG_EVENT_TRACE
+    logic [31:0]      job_seq;      // trace only: the number of the job's ACCEPT line
+`endif
   } job_t;
 
   // Commit/kill match helpers against a job.
@@ -168,6 +171,10 @@ module cdfg_engine
     hartid_t          hartid;
     id_t              id;
     logic [4:0]       rd;
+`ifdef CDFG_EVENT_TRACE
+    cdfg_id_t         cdfg_id;      // trace only: carried for the DONE line
+    logic [31:0]      job_seq;      // trace only
+`endif
   } run_t;
   run_t eng_q, eng_d;
 
@@ -184,7 +191,9 @@ module cdfg_engine
   // (e.g. cva6.py --isscomp_opts="+define+CDFG_EVENT_TRACE"). Off by default:
   // no counter, no $display, nothing in a non-instrumented/synthesis build.
   // Prints one line per event, tagged by job id, so latencies are read directly
-  // off the event stream:
+  // off the event stream. Every line ends with "cdfg_id=<n> job_seq=<n>": the
+  // CDFG's table id and the job's number, which counts ACCEPT lines from 0 and,
+  // unlike the transaction id, is never reused (Phase-2 step 10):
   //   ACCEPT  -> job captured into the request queue
   //   DISPAT  -> provider started on the job          (queue wait = DISPAT-ACCEPT)
   //   DONE    -> compute finished (engine_lat inline) (engine_lat = DONE-DISPAT)
@@ -194,6 +203,7 @@ module cdfg_engine
   logic [31:0] cyc_q;            // free-running cycle counter
   logic [31:0] eng_disp_cyc_q;   // dispatch cycle of the currently running job
   logic        done_traced_q;    // DONE already printed for the running job
+  logic [31:0] seq_q;            // job_seq of the next ACCEPT line
 `endif
 
   // Result buffer (depth 1).
@@ -205,6 +215,10 @@ module cdfg_engine
     id_t              id;
     logic [4:0]       rd;
     logic [XLEN-1:0]  data;
+`ifdef CDFG_EVENT_TRACE
+    cdfg_id_t         cdfg_id;      // trace only: carried for the RESULT line
+    logic [31:0]      job_seq;      // trace only
+`endif
   } result_t;
   result_t rbuf_q, rbuf_d;
 
@@ -300,6 +314,10 @@ module cdfg_engine
       eng_d.hartid      = q0_cu.hartid;
       eng_d.id          = q0_cu.id;
       eng_d.rd          = q0_cu.rd;
+`ifdef CDFG_EVENT_TRACE
+      eng_d.cdfg_id     = q0_cu.cdfg_id;
+      eng_d.job_seq     = q0_cu.job_seq;
+`endif
     end else if (prov_abort || prov_ack) begin
       // RUNNING kill -> provider aborted, compute discarded; or result taken.
       eng_d.valid = 1'b0;
@@ -314,6 +332,10 @@ module cdfg_engine
       rbuf_d.id          = eng_q.id;
       rbuf_d.rd          = eng_q.rd;
       rbuf_d.data        = prov_result;
+`ifdef CDFG_EVENT_TRACE
+      rbuf_d.cdfg_id     = eng_q.cdfg_id;
+      rbuf_d.job_seq     = eng_q.job_seq;
+`endif
     end
 
     // ---- drain the buffer ----
@@ -346,6 +368,9 @@ module cdfg_engine
       nj.op_a        = registers_i[0];
       nj.op_b        = registers_i[1];
       nj.op_c        = rs3_operand;
+`ifdef CDFG_EVENT_TRACE
+      nj.job_seq     = seq_q;
+`endif
       // Fill the lowest empty slot (q0 first, then q1). After a pop above q0_d
       // already holds the old q1, so this lands at the true tail. If both slots
       // are full, drop the offer: a protocol-compliant host never asserts
@@ -396,8 +421,10 @@ module cdfg_engine
       cyc_q          <= '0;
       eng_disp_cyc_q <= '0;
       done_traced_q  <= 1'b0;
+      seq_q          <= '0;
     end else begin
       cyc_q <= cyc_q + 1'b1;
+      if (issue_valid_i) seq_q <= seq_q + 1'b1;   // one number per ACCEPT line
       if (eng_take_run) eng_disp_cyc_q <= cyc_q;   // stamp dispatch of the job
       // done is a level: print DONE once per job, in its first done cycle.
       if (prov_start || prov_abort || prov_ack) done_traced_q <= 1'b0;
@@ -405,15 +432,17 @@ module cdfg_engine
       // op= is the table name of the CDFG; the generator keeps the names of the
       // Phase-1 operations (DELAY, CDFG_DEMO), so the CSV reports are unchanged.
       if (issue_valid_i)
-        $display("[cdfg] ACCEPT  cyc=%0d id=%0d rd=%0d op=%s lat=%0d",
-                 cyc_q, id_i, rd_i, cdfg_name(cdfg_id_i), cdfg_param_i);
+        $display("[cdfg] ACCEPT  cyc=%0d id=%0d rd=%0d op=%s lat=%0d cdfg_id=%0d job_seq=%0d",
+                 cyc_q, id_i, rd_i, cdfg_name(cdfg_id_i), cdfg_param_i, cdfg_id_i, seq_q);
       if (eng_take_run)
-        $display("[cdfg] DISPAT  cyc=%0d id=%0d", cyc_q, q0_cu.id);
+        $display("[cdfg] DISPAT  cyc=%0d id=%0d cdfg_id=%0d job_seq=%0d",
+                 cyc_q, q0_cu.id, q0_cu.cdfg_id, q0_cu.job_seq);
       if (trace_done)
-        $display("[cdfg] DONE    cyc=%0d id=%0d engine_lat=%0d",
-                 cyc_q, eng_q.id, cyc_q - eng_disp_cyc_q);
+        $display("[cdfg] DONE    cyc=%0d id=%0d engine_lat=%0d cdfg_id=%0d job_seq=%0d",
+                 cyc_q, eng_q.id, cyc_q - eng_disp_cyc_q, eng_q.cdfg_id, eng_q.job_seq);
       if (result_valid_o && result_ready_i)
-        $display("[cdfg] RESULT  cyc=%0d id=%0d", cyc_q, rbuf_q.id);
+        $display("[cdfg] RESULT  cyc=%0d id=%0d cdfg_id=%0d job_seq=%0d",
+                 cyc_q, rbuf_q.id, rbuf_q.cdfg_id, rbuf_q.job_seq);
     end
   end
 `endif

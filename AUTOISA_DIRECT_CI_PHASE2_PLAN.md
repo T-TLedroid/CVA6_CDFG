@@ -23,7 +23,7 @@
 | Decode-path timing (after step 8) | **Done** (2026-12-10) | Report only: the coprocessor's issue path back to the core, `cdfg_decode()` -> `issue_ready`, 0.37 ns (0.22 of the core multiplier) with the 2-entry table; closes the timing README's step-7 item. Evidence below |
 | 9 Variable-latency provider | **Done** (2026-12-10) | §4.3; decisions 12-14 in §7. `varmul`, a shift-add multiply whose latency is the bit length of rs2, added as a table entry and a provider: no change to the engine, the dispatcher or the coprocessor; the RTL change is the provider and the two generated files (the file lists, scripts and tests needed hand edits, listed below the §4 table). Through the core (directed and randomized, latency checked against the table) and through the engine (unit testbench, 664 checks). Evidence below |
 | R rs3 fault | **Done** (2026-12-10) | §4.4; decision 14. The coprocessor's nine `NrRgprPorts == 3` guards test `>= 3`; `cvxif_cdfg_rs3_raw` passes and runs in the one command (ten full-core tests). The differential's reference gets the same fix: 28/28 pairs identical. R.4 (decision 15): `ADD_RS3_R` writes its rd field instead of a fixed x10; `cvxif_add_rs3_rtype` runs in the one command (eleven full-core tests); with both fixes in the reference, 31/31 pairs identical. Evidence below |
-| 10 Trace/CSV: `cdfg_id`, `job_seq` | Planned (2026-12-10) | §4.5; decisions 16-17 in §7. Sub-steps 10a (trace fields, no report change), 10b (report format: the one intended `results/` change), 10c (evidence, documents) |
+| 10 Trace/CSV: `cdfg_id`, `job_seq` | In progress: 10a done (2026-12-10) | §4.5; decisions 16-17 in §7. Sub-steps 10a (trace fields, no report change), 10b (report format: the one intended `results/` change), 10c (evidence, documents). Evidence below |
 | 11-15 | Not started | |
 
 **Evidence for step 3** (the refactor is required to change nothing observable):
@@ -572,10 +572,44 @@ step 9).
 
   This run is saved in `tools/stepR_baseline/phase1_diff_R4` (git-ignored).
 
+**Evidence for step 10a** (the trace fields; required to change no report and no hardware).
+- The one command green. `results/` byte-identical, and all 9 CSVs rewritten during the run
+  (mtime). The 11 full-core tests keep their cycle and `ACCEPT` counts; the core warning list
+  is identical (136 lines).
+- Equivalence: the 3 seeds identical with the same line counts (87,046 / 80,653 / 85,463),
+  `check` clean on each (27,425 / 24,436 / 27,558 jobs). 15/15 mutations. Deviation from §4.5:
+  the planned mutation "RESULT's `cdfg_id` read from `eng_q`" survived, and it is not a fault.
+  The engine slot takes no new job while the result buffer is full (`eng_take_run` needs
+  `bbuf_free`), so at every RESULT the slot still holds the same job. It was replaced by
+  `cdfg_id_buf_copy`, which drops the result buffer's copy of `cdfg_id`. The other two,
+  `seq_stuck` and `seq_run_copy`, were caught as planned.
+- No hardware change: the 12 gated timing lines and the issue-path report are identical. The
+  engine synthesizes to 630 flops and 8,938.664 µm² (`booth_ks`), as before, with its
+  registers at their old widths (queue entries 115 bits, engine slot 13, result buffer 46).
+- Unit testbench built with the trace (one-off): 664 checks, and `check` clean on its 1,757
+  event lines (443 jobs, with kills, the done-cycle race and backpressure). 1,757 is the
+  line count recorded at 9e (1,169 + 588).
+- Targeted differential (one-off, before the full run in 10c): `--targets cv32a65x --tests
+  "autoisa_direct_ci_correctness cvxif_cdfg_demo cvxif_full"`: PASS, 3/3 identical; `check`
+  clean on the Phase-2 side. The end-of-run message cut a RESULT line on the Phase-1 side
+  and an ACCEPT line on the Phase-2 side of `autoisa_direct_ci_correctness`; rejoined, both
+  have the same 608 lines. Without the rejoin this pair would have differed on format
+  alone.
+- One-off break: `check`'s rule 1 inverted (every complete line reported as incomplete),
+  then `autoisa_direct_ci.sh` alone, the converter restored from `HEAD` and its sha256
+  checked. Stage 2 exits 1, each of the four reports stops with "trace check failed ...;
+  nothing written", and the 8 event and latency CSVs are not rewritten (only `overlap.csv`,
+  which does not use the trace).
+- Also in 10a, earlier than §4.5 planned: `cdfg_events_to_csv.py events` runs `check`
+  (with the full-core rules) before it writes, so stage 2 already checks the four latency
+  tests' traces. Its output does not change. Stage 2 also fails now if `overlap.csv` cannot
+  be made; before, a missing object file was skipped.
+
 **State of the RTL.** Changed: `core/cvxif_example/cdfg_engine.sv` (lifecycle only since
 step 3; since step 6 the queue holds the table index and parameter field instead of the
 Phase-1 opcode and `lat_sel`, and it imports `cdfg_cfg_pkg` only; since step 7a it also holds
-the CDFG id),
+the CDFG id; since step 10a the event trace numbers each job and prints its `cdfg_id`,
+with trace-only fields that a build without `CDFG_EVENT_TRACE` does not have),
 `core/cvxif_example/cvxif_example_coprocessor.sv` (since step 7b it answers every
 `cdfg_decode()` hit from the table and builds the engine's job from the request, decision 7;
 since 7c a simulation-only check stops the run if `instr_decoder` also claims such an
