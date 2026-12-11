@@ -48,6 +48,15 @@ the baseline (step 0) for Phase 2.
 *Corrected 2026-12-10:* two of those seven, `events.csv` and `latency.csv`, were never written by
 the regression; they were the converter's default outputs, committed with the first harness. The
 check covered the five regenerated files. The two were removed (Phase-2 plan §0).
+*Corrected 2026-12-10 (Phase-2 step 10):* the per-job rows of `*_latency.csv` were keyed by the
+core's transaction id, which the core reuses, so a later job with the same id replaced an
+earlier one. Just before step 10b, `delay_latency.csv` held 6 of its 10 jobs and
+`cdfg_latency.csv` 5 of 6 (the Phase-2 reports: 8 of 21 class jobs, 8 of 90 varmul). The rows that were there are right, and
+so are the `#` means and the latencies in §1.2, which pair events in order. Since step 10b
+every event line ends with `cdfg_id` and `job_seq`, a number the engine gives each job and
+never reuses; `*_latency.csv` has one row per job, and both CSV kinds end with these two
+columns. `cdfg_id` plays the part of the tutorial's `subgraph_id` (§10); the earlier columns
+are unchanged.
 
 ### 1.2 Engine latency — verified via in-engine event instrumentation (Task 6)
 

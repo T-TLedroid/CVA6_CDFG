@@ -112,7 +112,9 @@ python3 pd/cdfg_timing/cdfg_timing.py --max-ratio 0.9   # the regression's check
 # every buildable CV-X-IF test on the Phase-1 RTL (2d1b07e68) and the working tree, on
 # cv32a60x, cv32a65x and cv64a6_imafdc_sv39_copro (64-bit default + example coprocessor);
 # verdict, cycles, commit trace and [cdfg] events must be identical. Since step R the
-# Phase-1 side gets the step-R fixes (see below). Swaps core/cvxif_example
+# Phase-1 side gets the step-R fixes (see below). Since step 10 the events are compared
+# with split lines rejoined and without the cdfg_id/job_seq suffix, which only Phase 2
+# prints; the Phase-2 side is checked with cdfg_events_to_csv.py check. Swaps core/cvxif_example
 # temporarily and restores it on any exit. Never run it alongside the regression command.
 bash verif/regress/autoisa_direct_ci_phase1_diff.sh
 ```
@@ -131,8 +133,15 @@ risk 6.
 
 The one regression command must stay green after every change to `core/cvxif_example/`, and
 `results/autoisa_direct_ci/*.csv` must stay byte-identical (`git status --short results/`)
-unless a change is meant to alter timing. `verif/tb/cvxif_cdfg/cdfg_engine_phase1_ref.sv` is
-the frozen Phase-1 engine the equivalence stage compares against, and
+unless a change is meant to alter timing. They changed once on purpose, in Phase 2 step 10b
+(decision 16): every `[cdfg]` event line ends with `cdfg_id=<n> job_seq=<n>`; `job_seq`
+numbers the jobs and, unlike the core's transaction id, is never reused. So `*_latency.csv`
+has one row per job (before, a later job with the same id replaced an earlier one), and both
+CSV kinds end with `cdfg_id,job_seq`. `cdfg_events_to_csv.py` checks those two fields before
+it writes (`check`); stage 2 fails if a report cannot be made.
+`verif/tb/cvxif_cdfg/cdfg_engine_phase1_ref.sv` is the frozen Phase-1 engine the equivalence
+stage compares against (it strips the two fields, which the frozen engine cannot print, and
+checks them on their own; decision 17), and
 `verif/tb/cvxif_cdfg/cdfg_phase1_decode_ref_pkg.sv` the frozen Phase-1 decode table the
 configuration checks compare the legacy aliases against; never edit either. Since Phase 2
 step 3 the engine (`cdfg_engine.sv`) holds no datapath: computation lives in providers

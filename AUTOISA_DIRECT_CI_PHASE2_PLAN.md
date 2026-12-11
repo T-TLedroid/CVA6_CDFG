@@ -23,7 +23,7 @@
 | Decode-path timing (after step 8) | **Done** (2026-12-10) | Report only: the coprocessor's issue path back to the core, `cdfg_decode()` -> `issue_ready`, 0.37 ns (0.22 of the core multiplier) with the 2-entry table; closes the timing README's step-7 item. Evidence below |
 | 9 Variable-latency provider | **Done** (2026-12-10) | §4.3; decisions 12-14 in §7. `varmul`, a shift-add multiply whose latency is the bit length of rs2, added as a table entry and a provider: no change to the engine, the dispatcher or the coprocessor; the RTL change is the provider and the two generated files (the file lists, scripts and tests needed hand edits, listed below the §4 table). Through the core (directed and randomized, latency checked against the table) and through the engine (unit testbench, 664 checks). Evidence below |
 | R rs3 fault | **Done** (2026-12-10) | §4.4; decision 14. The coprocessor's nine `NrRgprPorts == 3` guards test `>= 3`; `cvxif_cdfg_rs3_raw` passes and runs in the one command (ten full-core tests). The differential's reference gets the same fix: 28/28 pairs identical. R.4 (decision 15): `ADD_RS3_R` writes its rd field instead of a fixed x10; `cvxif_add_rs3_rtype` runs in the one command (eleven full-core tests); with both fixes in the reference, 31/31 pairs identical. Evidence below |
-| 10 Trace/CSV: `cdfg_id`, `job_seq` | In progress: 10a and 10b done (2026-12-10) | §4.5; decisions 16-17 in §7. Sub-steps 10a (trace fields, no report change), 10b (report format: the one intended `results/` change), 10c (evidence, documents). Evidence below |
+| 10 Trace/CSV: `cdfg_id`, `job_seq` | **Done** (2026-12-10) | §4.5; decisions 16-17 in §7. Every `[cdfg]` line ends with `cdfg_id` and `job_seq`, a job number that is never reused; `*_latency.csv` has one row per job (the CSV baseline changed once, in 10b). The equivalence stage strips the two fields and checks them on their own; the differential rejoins split lines and strips them: 31/31 pairs identical, and its commit traces and events match the R.4 run. No hardware change. Evidence below |
 | 11-15 | Not started | |
 
 **Evidence for step 3** (the refactor is required to change nothing observable):
@@ -623,6 +623,26 @@ step 9).
   and differential logs the only other lines starting with `[` are build output, before the
   simulation.
 
+**Evidence for step 10c** (the differential and the footprint; documents).
+- The differential, alone, on `e9660a494`: PASS, 31/31 pairs identical; the Phase-2-only
+  tests pass and the canary fails on Phase 1 on both 32-bit targets. `check` passes on all 39
+  Phase-2 logs. Its summary (every verdict and cycle count) is identical to the R.4 run's.
+- Footprint against the R.4 run (`tools/stepR_baseline/phase1_diff_R4`), with no extra run:
+  on every target and side, the commit traces are byte-identical and the events have the same
+  line count and lines. The exceptions are the 9 lines the end-of-run message cut in the R.4
+  run (1 per Phase-1 side, 2, 3 and 1 on the Phase-2 sides); in each, the part before the cut
+  is a prefix of the rejoined line. Step 10 changed no behaviour on any target.
+- This run is saved in `tools/step10_baseline/phase1_diff_10c` (git-ignored), for later
+  footprints in the new format.
+- Documents: CLAUDE.md (the baseline changed once in 10b; the equivalence stage and the
+  differential strip the two fields), the SETUP stage table (job rows, fifteen mutations, the
+  new seed line, what now fails stage 2), the Phase-1 results document (a dated correction:
+  the per-job rows had lost jobs with a reused id; the values that were there, the `#` means
+  and §1.2 hold), §4.5 (the replaced mutation), §4 row 10, §9. The Phase-1 tutorial, the spec,
+  is not changed: its recommended CSV has a `subgraph_id` column, which `cdfg_id` corresponds
+  to. The design doc has no trace section, and the contract doc's rule that neither field
+  crosses the provider boundary still holds.
+
 **State of the RTL.** Changed: `core/cvxif_example/cdfg_engine.sv` (lifecycle only since
 step 3; since step 6 the queue holds the table index and parameter field instead of the
 Phase-1 opcode and `lat_sel`, and it imports `cdfg_cfg_pkg` only; since step 7a it also holds
@@ -798,7 +818,7 @@ means `git status --short results/` prints nothing (CSVs byte-identical to the b
 | 7 | **Decoder/coprocessor generalization** (**DONE** 2026-12-09, sub-steps 7a-7d): `cdfg_decode()` decides which instructions are CDFGs and the coprocessor answers them (accept, writeback, `register_read`, operands, job identity) from the table; a class instruction whose id is not configured is rejected; the engine's queue entry stores the CDFG id (decision 6); class-encoded instructions run through the real core | edits to `cdfg_engine.sv`, `cvxif_example_coprocessor.sv`, `cvxif_instr_pkg.sv`, `instr_decoder.sv`, `cdfg_cfg_check_tb.sv`, `cvxif_macros.h`; new `cdfg_phase1_decode_ref_pkg.sv` (frozen), `cvxif_cdfg_class.S`, `cvxif_cdfg_class_illegal.S`, two CSVs | Planned in §4.1 (decisions 7-11). The first draft of this row generated `CoproInstr` decode entries and widened `opcode_t` if it ran out; decision 7 replaced that: no CDFG uses an `opcode_t` value, and `instr_decoder` returns to its upstream form. The first run of a class-encoded instruction through the real core happened in 7d (until then only the Phase-1 aliases had run through it) |
 | 8 | **Regression gate** after 3–7 (**DONE** 2026-12-10): full Phase-1 suite, results bit-identical latencies | Green run; `verif/regress/autoisa_direct_ci_phase1_diff.sh` | No behavior change allowed yet. Already enforced continuously since step 3 by the equivalence stage, but only for the seven tests of the one command on cv32a65x. Planned in §4.2: every CV-X-IF test that builds, Phase-1 against Phase-2 RTL, on three targets. The 64-bit target became `cv64a6_imafdc_sv39_copro`, because the default builds no coprocessor (§4.2 correction) |
 | 9 | **Variable-latency provider** (§7.2) end-to-end: config entry, provider, macro, reference model, directed test, randomized test (**DONE** 2026-12-10, sub-steps 9a-9e) | `cdfg_prov_varmul.sv`, the table entry, `bitlen()` in the generator, `cvxif_cdfg_varmul.S`, `autoisa_direct_ci_varmul.c`, unit-TB sections 12-17 | Proves the goal. Planned in §4.3: `varmul`, a shift-and-add multiply with latency `bitlen(rs2)` (decision 13). No change to the engine, the dispatcher or the coprocessor (9e goal check) |
-| 10 | **Trace/CSV extension**: `cdfg_id` and `job_seq` in `[cdfg]` events and the `*_events.csv` / `*_latency.csv` reports; update `cdfg_events_to_csv.py` | Updated tooling | Needed to tell CDFGs and reused ids apart. Planned in §4.5 (decisions 16-17). `overlap.csv` comes from the commit trace, not the events, and does not change (this row named it until 2026-12-10) |
+| 10 | **Trace/CSV extension**: `cdfg_id` and `job_seq` in `[cdfg]` events and the `*_events.csv` / `*_latency.csv` reports; update `cdfg_events_to_csv.py` (**DONE** 2026-12-10, sub-steps 10a-10c) | `cdfg_engine.sv` (trace only), `cdfg_events_to_csv.py` (`check`, `lines`, one row per job), the equivalence and differential scripts, the new CSV baseline | Needed to tell CDFGs and reused ids apart. Planned in §4.5 (decisions 16-17). `overlap.csv` comes from the commit trace, not the events, and does not change (this row named it until 2026-12-10) |
 | 11 | **Unit TB generalization**: parameterize `cdfg_tb.sv` by config table; run the commit/kill/backpressure/queue-full matrix for **every** provider; add mixed-CDFG back-to-back queue tests (e.g. delay then demo then new) | Extended TB | Protocol checks must be provider-independent. Step 9e's monitor array `meas_lat` is written both from the `initial` block (reset to -1 at issue) and from an `always_ff`; Verilator accepts it, IEEE 1800 §9.2.2.4 does not. Move the reset into the monitor (clear on issue) in the rewrite |
 | 12 | **Provider-contract checks**: assertions/TB that a provider honors `start`/`abort`/`done`, plus a deliberately slow/variable-latency provider to prove the engine does not assume fixed latency | Tests | Done so far: checker, data-dependent-latency reference provider, mutation self-test (step 1); `cdfg_prov_legacy` under the same testbench and the checker on the engine-provider boundary in the unit and equivalence testbenches (step 3); `cdfg_prov_delay` / `cdfg_prov_demo` under it with checkers bound to every provider module (steps 4/5); `cdfg_dispatch` in place of `cdfg_prov_legacy`, with bound checkers in the contract testbench too (step 6); `cdfg_prov_varmul` under it with a draw over its bit lengths, the dispatch run issuing all three CDFGs, and variable latency *through the engine* in the unit testbench (step 9). Remaining: each new provider |
 | 13 | **Generator v1**: extend v0 to macros, C reference stubs and TB vectors | Script + docs | The per-CDFG hand edits of step 9 are listed below the table. Schema is revised once the third provider exists. The `.insn` templates (`--list`) and the `reference` / `latency` expressions these need are already in the table and tested. Step 7 adds the class-encoded macros by hand (`<mnemonic>_cls`), checked against the templates by a generator test; v1 generates them instead |
@@ -1355,7 +1375,9 @@ exit criterion and so a row needs no name lookup.
   - `check` runs on each seed's DUT lines before the log is deleted, with its own verdict,
     `TRACE CHECK`;
   - three new mutations, each must give `TRACE CHECK`: the counter stuck; the `eng_d` copy of
-    `job_seq` dropped; RESULT's `cdfg_id` read from `eng_q` instead of `rbuf_q`. 12 → 15
+    `job_seq` dropped; RESULT's `cdfg_id` read from `eng_q` instead of `rbuf_q` (*done
+    differently: that one cannot fail and was replaced by dropping the result buffer's copy
+    of `cdfg_id`; §0, evidence for 10a*). 12 → 15
     mutations.
 - `autoisa_direct_ci_phase1_diff.sh`: `.events` built from the rejoined log lines (the
   converter's reader) with the suffix stripped on both sides (a no-op for Phase 1); `check` on
@@ -1590,7 +1612,7 @@ rest against the regression oracle, followed by one advanced-model review of the
 - [x] `cdfg_engine.sv` contains no CDFG-specific datapath or opcode `case` — true since step 6 (no datapath since step 3, no Phase-1 opcode since step 6); must stay true.
 - [x] ≥ 3 providers selected purely by config `cdfg_id`, incl. one structurally different. *(Step 6: the two existing providers are selected by their table index. Step 9: `cdfg_prov_varmul`, a loop whose length depends on rs2, added with a table entry and its provider: no change to the engine, the dispatcher or the coprocessor.)*
 - [ ] Unit TB protocol matrix (kill ×3 states + race, backpressure 1/2/4/8, queue-full, commit gate) passes for every provider and for mixed back-to-back CDFGs. *(Step 9e: for `varmul` kill while running, the race, backpressure 1/2/4/8, and one mixed delay/varmul/demo queue; the full matrix for every provider is steps 11-12.)*
-- [ ] Events/CSV carry `cdfg_id` and `job_seq`; reused transaction ids are distinguishable.
+- [x] Events/CSV carry `cdfg_id` and `job_seq`; reused transaction ids are distinguishable. *(Step 10: every `[cdfg]` line and both CSV kinds; `*_latency.csv` has one row per job, keyed by `job_seq`. The fields are checked on every equivalence seed, in stage 2 and on every Phase-2 log of the differential.)*
 - [x] A variable-latency provider passes, showing the engine makes no fixed-latency assumption. *(Step 9: `varmul` latencies 1..32 measured through the core and checked against the table, and through the engine in the unit testbench, with kill while running, kill in the done cycle and backpressure.)*
 - [ ] "Adding a CDFG" doc validated by adding a throw-away entry using only that doc.
 - [ ] Phase-2 results document written.
