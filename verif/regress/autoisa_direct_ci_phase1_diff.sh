@@ -27,6 +27,13 @@
 # side cdfg_events_to_csv.py check tests the two fields, and a failure turns the
 # test's verdict into TRACE-CHECK.
 #
+# Since Phase-2 step 12b both sides are built with CVXIF_ISSUE_CHECK as well. On
+# the Phase-2 side it binds cvxif_issue_checker.sv to the coprocessor, which
+# stops a test ("CVXIF ISSUE VIOLATION" in its .log.iss) if an instruction is
+# accepted before the registers it reads are valid; it prints nothing
+# otherwise. The Phase-1 side has no such file, so the define changes nothing
+# there.
+#
 #   bash verif/regress/autoisa_direct_ci_phase1_diff.sh
 #        [--targets "cv32a65x ..."] [--tests "cvxif_delay ..."] [--ref <commit>]
 #        [--ref-patch step-r|none]
@@ -265,7 +272,7 @@ run_test() {
   ( cd "$REPO/verif/sim" && exec env AUTOISA_PHASE1_DIFF_TAG="$RUN_TAG" TARGET_CFG="$CFG" \
       timeout 1800 python3 cva6.py \
       --testlist=../tests/testlist_cvxif.yaml --test "$t" --iss_yaml cva6.yaml \
-      --target "$CTARGET" --iss=veri-testharness --isscomp_opts="+define+CDFG_EVENT_TRACE" \
+      --target "$CTARGET" --iss=veri-testharness --isscomp_opts="+define+CDFG_EVENT_TRACE+CVXIF_ISSUE_CHECK" \
       -o "$OUT_REL/$T.$V" $DV_OPTS ) > "$D/$t$sfx.cva6.log" 2>&1 &
   CHILD=$!
   wait "$CHILD"; local rc=$?

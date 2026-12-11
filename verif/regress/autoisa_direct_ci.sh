@@ -14,6 +14,12 @@
 # Built with +define+CDFG_EVENT_TRACE so cdfg_engine.sv prints the per-job event
 # lines that cdfg_events_to_csv.py turns into <test>_events.csv /
 # <test>_latency.csv (delay_, cdfg_, class_, varmul_) and overlap.csv.
+# And, since Phase-2 step 12b, with CVXIF_ISSUE_CHECK: the simulation-only
+# checker core/cvxif_example/cvxif_issue_checker.sv stops a test whose
+# coprocessor accepts an instruction before the registers it reads are valid
+# ("CVXIF ISSUE VIOLATION" in <test>.cv32a65x.log.iss; the test shows here as
+# "(no marker)"). It prints nothing otherwise. Both defines go in one
+# "+define+A+B": verif/sim/Makefile strips every "+define+" from isscomp_opts.
 set -o pipefail
 
 [ -n "${RISCV:-}" ] || { echo "Error: RISCV variable undefined (activate the venv: source .venv/bin/activate -- see AUTOISA_DIRECT_CI_SETUP.md)"; exit 1; }
@@ -44,7 +50,7 @@ for T in $TESTS; do
   touch "$STAMP"
   python3 cva6.py --testlist=../tests/testlist_cvxif.yaml --test "$T" \
       --iss_yaml cva6.yaml --target cv32a65x --iss=$DV_SIMULATORS -o "$OUTDIR" \
-      --isscomp_opts="+define+CDFG_EVENT_TRACE" $DV_OPTS >/dev/null 2>&1 || true
+      --isscomp_opts="+define+CDFG_EVENT_TRACE+CVXIF_ISSUE_CHECK" $DV_OPTS >/dev/null 2>&1 || true
   L="$D/$T.cv32a65x.log.iss"
   M=""
   # Only a log written by this run counts: a test that fails to build never
