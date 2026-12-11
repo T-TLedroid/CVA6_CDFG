@@ -1,12 +1,25 @@
-op,lat,engine_lat,queue_wait,end_to_end,n
-DELAY,2,4,1,6,1
-DELAY,7,1,1,3,1
-DELAY,5,32,1,34,1
-DELAY,5,32,1,34,1
-DELAY,1,2,1,4,1
-CDFG_DEMO,3,24,1,26,1
-DELAY,5,32,1,34,1
-DELAY,5,32,1,34,1
+op,lat,engine_lat,queue_wait,end_to_end,n,cdfg_id,job_seq
+DELAY,0,1,1,3,1,1,0
+DELAY,1,2,1,4,1,1,1
+DELAY,2,4,1,6,1,1,2
+DELAY,3,8,1,10,1,1,3
+DELAY,4,16,1,18,1,1,4
+DELAY,5,32,1,34,1,1,5
+DELAY,6,1,1,3,1,1,6
+DELAY,7,1,1,3,1,1,7
+CDFG_DEMO,0,3,1,5,1,2,8
+CDFG_DEMO,1,6,1,8,1,2,9
+CDFG_DEMO,2,12,1,14,1,2,10
+CDFG_DEMO,3,24,1,26,1,2,11
+DELAY,1,2,1,4,1,1,12
+DELAY,3,8,1,10,1,1,13
+DELAY,0,1,1,3,1,1,14
+DELAY,2,4,1,6,1,1,15
+CDFG_DEMO,0,3,1,5,1,2,16
+DELAY,5,32,1,34,1,1,17
+DELAY,5,32,1,34,1,1,18
+DELAY,5,32,1,34,1,1,19
+DELAY,5,32,1,34,1,1,20
 # aggregated (op,lat,mean_engine_lat,n)
 # CDFG_DEMO,0,3.0,2
 # CDFG_DEMO,1,6.0,1

@@ -13,9 +13,14 @@ Turns two kinds of simulation output into CSV reports:
      land in the Verilator stdout captured in <test>.cv32a65x.log.iss). Since
      Phase-2 step 10 every line ends with cdfg_id and job_seq; job_seq numbers
      the ACCEPT lines and, unlike id (the core's transaction id), is never reused.
-     -> events.csv   (one row per event: event,cycle,hartid,id,rd,op,lat,engine_lat)
-     -> latency.csv  (one row per job: op,lat,engine_lat,queue_wait,end_to_end)
+     -> events.csv   (one row per event:
+                      event,cycle,hartid,id,rd,op,lat,engine_lat,cdfg_id,job_seq)
+     -> latency.csv  (one row per job, in job_seq order:
+                      op,lat,engine_lat,queue_wait,end_to_end,n,cdfg_id,job_seq,
+                      then "# op,lat,mean_engine_lat,n" lines per (op, lat))
      The trace is checked first (see check_trace); nothing is written if it fails.
+     Until Phase-2 step 10b the per-job rows were keyed by id and a later job with
+     the same id replaced an earlier one.
 
   2. Overlap / distance-to-consumer sweep: the results[] array written by
      autoisa_direct_ci_overlap.S, read back from the commit trace via nm+grep.
@@ -38,13 +43,8 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-# [cdfg] ACCEPT  cyc=938 id=1 rd=13 op=DELAY lat=4
-EV_RE = re.compile(
-    r"\[cdfg\]\s+(ACCEPT|DISPAT|DONE|RESULT)\s+cyc=(\d+)\s+id=(\d+)"
-    r"(?:\s+rd=(\d+))?(?:\s+op=(\w+))?(?:\s+lat=(\d+))?(?:\s+engine_lat=(\d+))?"
-)
 MEM_RE = re.compile(r"mem\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)")
-# A complete event line, nothing else on it.
+# A complete event line, nothing else on it, for rejoining a split line.
 # The cdfg_id / job_seq suffix (Phase-2 step 10) is optional here so that logs of
 # the Phase-1 RTL rejoin too (the step-8 differential); check_trace requires it.
 EV_FULL_RE = re.compile(
@@ -87,7 +87,9 @@ def _log_lines(log_path):
                     i += 2
                     break
             else:
-                if head.startswith("["):
+                # Only an event line must be rejoined; any other line the message
+                # cut does not matter here.
+                if head.startswith("[cdfg"):
                     raise ValueError(f"{log_path}:{i + 1}: cannot rejoin the event line "
                                      f"split by the end-of-run message: {line!r} / {nxt!r}")
                 i += 1                         # the message on a line of its own
@@ -97,40 +99,24 @@ def _log_lines(log_path):
     return out
 
 
-def parse_events(log_path):
-    """Return (events_rows, jobs) from a sim log.
+def parse_events(lines):
+    """Return (events, jobs) from checked event lines (see check_trace).
 
-    events_rows: list of dicts (one per [cdfg] line).
-    jobs: dict id -> {accept, dispat, done, result, engine_lat, op, lat, rd}.
+    events: one dict per line, in line order.
+    jobs:   job_seq -> {"op", "lat", "cdfg_id", "engine_lat", <EVENT>: cycle}.
     """
-    events = []
-    jobs = defaultdict(dict)
-    for line in _log_lines(log_path):
-        m = EV_RE.search(line)
-        if not m:
-            continue
-        ev, cyc, jid, rd, op, lat, elat = m.groups()
-        row = {
-            "event": ev,
-            "cycle": int(cyc),
-            "id": int(jid),
-            "rd": rd if rd else "",
-            "op": op if op else "",
-            "lat": lat if lat else "",
-            "engine_lat": elat if elat else "",
-        }
-        events.append(row)
-        key = {"ACCEPT": "accept", "DISPAT": "dispat",
-               "DONE": "done", "RESULT": "result"}[ev]
-        jobs[int(jid)][key] = int(cyc)
+    events, jobs = [], {}
+    for line in lines:
+        ev, cyc, jid, rd, op, lat, elat, cid, seq = EV_LINE_RE.fullmatch(line).groups()
+        events.append({"event": ev, "cycle": int(cyc), "id": int(jid), "rd": rd or "",
+                       "op": op or "", "lat": lat or "", "engine_lat": elat or "",
+                       "cdfg_id": int(cid), "job_seq": int(seq)})
+        j = jobs.setdefault(int(seq), {"cdfg_id": int(cid)})
+        j[ev] = int(cyc)
         if op:
-            jobs[int(jid)]["op"] = op
-        if lat is not None:
-            jobs[int(jid)]["lat"] = int(lat)
-        if elat is not None:
-            jobs[int(jid)]["engine_lat"] = int(elat)
-        if rd:
-            jobs[int(jid)]["rd"] = int(rd)
+            j["op"], j["lat"] = op, lat
+        if elat:
+            j["engine_lat"] = int(elat)
     return events, jobs
 
 
@@ -238,46 +224,38 @@ def cmd_events(args):
         for e in errors[:20]:
             print(f"[cdfg_report] {args.log}: {e}", file=sys.stderr)
         sys.exit(f"[cdfg_report] trace check failed ({len(errors)} error(s)); nothing written")
-    events, jobs = parse_events(args.log)
+    events, jobs = parse_events(lines)
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     events_csv = out_dir / (args.events_csv or "events.csv")
     latency_csv = out_dir / (args.latency_csv or "latency.csv")
 
     with open(events_csv, "w") as f:
-        f.write("event,cycle,hartid,id,rd,op,lat,engine_lat\n")
+        f.write("event,cycle,hartid,id,rd,op,lat,engine_lat,cdfg_id,job_seq\n")
         for r in events:
             f.write(f"{r['event']},{r['cycle']},0,{r['id']},{r['rd']},"
-                    f"{r['op']},{r['lat']},{r['engine_lat']}\n")
+                    f"{r['op']},{r['lat']},{r['engine_lat']},{r['cdfg_id']},{r['job_seq']}\n")
     print(f"[cdfg_report] wrote {len(events)} event rows -> {events_csv}")
 
-    # per-job latency summary. The engine's `id` is the scoreboard transaction
-    # id, which the core REUSES as instructions retire, so a dict keyed by id
-    # alone would collide. Correlate via the ordered event stream: remember the
-    # most recent ACCEPT for each id, and attribute each DONE's engine_lat to
-    # that (op, lat).
+    # One row per job, in job_seq order. job_seq, unlike the transaction id the
+    # core reuses, names one job only. A field whose event the job never reached
+    # stays empty (no such job in the full-core tests: check_trace requires them
+    # complete).
     by_op = defaultdict(list)
-    last_accept = {}  # id -> (op, lat, accept_cycle)
-    for r in events:
-        if r["event"] == "ACCEPT" and r["op"]:
-            last_accept[r["id"]] = (r["op"], r["lat"], r["cycle"])
-        elif r["event"] == "DONE" and r["engine_lat"] != "" and r["id"] in last_accept:
-            op, lat, _ = last_accept[r["id"]]
-            by_op[(op, lat)].append(int(r["engine_lat"]))
     with open(latency_csv, "w") as f:
-        f.write("op,lat,engine_lat,queue_wait,end_to_end,n\n")
-        for jid, j in sorted(jobs.items()):
-            op = j.get("op", "?")
-            lat = j.get("lat", "")
+        f.write("op,lat,engine_lat,queue_wait,end_to_end,n,cdfg_id,job_seq\n")
+        for seq, j in sorted(jobs.items()):
             eng = j.get("engine_lat", "")
-            qw = (j["dispat"] - j["accept"]) if ("dispat" in j and "accept" in j) else ""
-            e2e = (j["result"] - j["accept"]) if ("result" in j and "accept" in j) else ""
-            f.write(f"{op},{lat},{eng},{qw},{e2e},1\n")
+            qw = j["DISPAT"] - j["ACCEPT"] if "DISPAT" in j else ""
+            e2e = j["RESULT"] - j["ACCEPT"] if "RESULT" in j else ""
+            f.write(f"{j['op']},{j['lat']},{eng},{qw},{e2e},1,{j['cdfg_id']},{seq}\n")
+            if eng != "":
+                by_op[(j["op"], j["lat"])].append(eng)
         # aggregated means
         f.write("# aggregated (op,lat,mean_engine_lat,n)\n")
         for (op, lat), vals in sorted(by_op.items(), key=lambda kv: (str(kv[0][0]), kv[0][1])):
             f.write(f"# {op},{lat},{sum(vals)/len(vals):.1f},{len(vals)}\n")
-    print(f"[cdfg_report] wrote latency summary -> {latency_csv}")
+    print(f"[cdfg_report] wrote {len(jobs)} job rows -> {latency_csv}")
     # brief stdout summary
     for (op, lat), vals in sorted(by_op.items(), key=lambda kv: (str(kv[0][0]), kv[0][1])):
         print(f"  {op:10s} lat={lat}  engine_lat mean={sum(vals)/len(vals):.1f}  n={len(vals)}")

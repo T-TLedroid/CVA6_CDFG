@@ -23,7 +23,7 @@
 | Decode-path timing (after step 8) | **Done** (2026-12-10) | Report only: the coprocessor's issue path back to the core, `cdfg_decode()` -> `issue_ready`, 0.37 ns (0.22 of the core multiplier) with the 2-entry table; closes the timing README's step-7 item. Evidence below |
 | 9 Variable-latency provider | **Done** (2026-12-10) | §4.3; decisions 12-14 in §7. `varmul`, a shift-add multiply whose latency is the bit length of rs2, added as a table entry and a provider: no change to the engine, the dispatcher or the coprocessor; the RTL change is the provider and the two generated files (the file lists, scripts and tests needed hand edits, listed below the §4 table). Through the core (directed and randomized, latency checked against the table) and through the engine (unit testbench, 664 checks). Evidence below |
 | R rs3 fault | **Done** (2026-12-10) | §4.4; decision 14. The coprocessor's nine `NrRgprPorts == 3` guards test `>= 3`; `cvxif_cdfg_rs3_raw` passes and runs in the one command (ten full-core tests). The differential's reference gets the same fix: 28/28 pairs identical. R.4 (decision 15): `ADD_RS3_R` writes its rd field instead of a fixed x10; `cvxif_add_rs3_rtype` runs in the one command (eleven full-core tests); with both fixes in the reference, 31/31 pairs identical. Evidence below |
-| 10 Trace/CSV: `cdfg_id`, `job_seq` | In progress: 10a done (2026-12-10) | §4.5; decisions 16-17 in §7. Sub-steps 10a (trace fields, no report change), 10b (report format: the one intended `results/` change), 10c (evidence, documents). Evidence below |
+| 10 Trace/CSV: `cdfg_id`, `job_seq` | In progress: 10a and 10b done (2026-12-10) | §4.5; decisions 16-17 in §7. Sub-steps 10a (trace fields, no report change), 10b (report format: the one intended `results/` change), 10c (evidence, documents). Evidence below |
 | 11-15 | Not started | |
 
 **Evidence for step 3** (the refactor is required to change nothing observable):
@@ -604,6 +604,24 @@ step 9).
   (with the full-core rules) before it writes, so stage 2 already checks the four latency
   tests' traces. Its output does not change. Stage 2 also fails now if `overlap.csv` cannot
   be made; before, a missing object file was skipped.
+
+**Evidence for step 10b** (the report format; the one intended `results/` change, decision 16).
+- The one command green, twice. Exactly the 8 event and latency CSVs change; `overlap.csv` is
+  byte-identical. The second run reproduces all 9 CSVs byte for byte. The 11 full-core tests
+  keep their cycle and `ACCEPT` counts (no RTL change).
+- Against 10a's CSVs (`git show HEAD:`), per report:
+  - the new `*_events.csv` without their last two columns are byte-identical;
+  - one per-job row per `ACCEPT`, in `job_seq` order: 10 delay (was 6), 6 demo (was 5), 21
+    class (was 8), 90 varmul (was 8). Every old per-job row appears unchanged in the first six
+    columns; `cus_delay` lat 1 and lat 2, which had no per-job row, now have one each;
+  - the `#` aggregate lines are byte-identical.
+- Generator tests 12/12. `test_latency_matches_measured_csv` checks 70 measured rows (51
+  before: the jobs that were overwritten). `test_data_dependent_latency_matches_measured_csv`
+  pairs by `job_seq` and still finds 84 varmul jobs, latencies 1..32.
+- The converter raises on a line it cannot rejoin only when the line is an event line
+  (`[cdfg...`), so an unexpected line elsewhere cannot fail the differential. In the stage-2
+  and differential logs the only other lines starting with `[` are build output, before the
+  simulation.
 
 **State of the RTL.** Changed: `core/cvxif_example/cdfg_engine.sv` (lifecycle only since
 step 3; since step 6 the queue holds the table index and parameter field instead of the

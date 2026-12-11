@@ -20,7 +20,6 @@ by verif/regress/autoisa_direct_ci_cfg.sh --mutations, which requires the
 SystemVerilog consistency check (cdfg_cfg_check_tb.sv) to reject each one.
 """
 
-import collections
 import contextlib
 import copy
 import csv
@@ -553,9 +552,9 @@ def test_data_dependent_latency_matches_measured_csv():
 
     The CSVs carry no operands, so they come from the directed test: each job is
     issued by one VEC* line, in program order, so the i-th job of the CDFG in the
-    events CSV belongs to the i-th line. A DONE row carries no op and the core
-    reuses transaction ids, so each DONE is matched to the oldest open ACCEPT of
-    its id."""
+    events CSV belongs to the i-th line. A DONE row carries no op; it names its job
+    by job_seq (since Phase-2 step 10b; before, the core's reused transaction ids
+    forced matching each DONE to the oldest open ACCEPT of its id)."""
     table = g.validate(raw_table())
     dd = [c for c in table["cdfgs"] if _data_dependent(c)]
     if not dd:
@@ -569,18 +568,20 @@ def test_data_dependent_latency_matches_measured_csv():
         if not os.path.exists(events):
             raise Skip(f"no {csv_name} in {RESULTS_DIR}")
         trace = c["name"].upper()
-        open_jobs = collections.defaultdict(collections.deque)   # id -> ops accepted
-        n_accept, lats = 0, []
+        ops, order, done = {}, [], {}   # job_seq -> op; this CDFG's job_seqs; job_seq -> engine_lat
         with open(events, newline="", encoding="utf-8") as f:
             for row in csv.DictReader(f):
+                seq = int(row["job_seq"])
                 if row["event"] == "ACCEPT":
-                    open_jobs[row["id"]].append(row["op"])
-                    n_accept += row["op"] == trace
+                    ops[seq] = row["op"]
+                    if row["op"] == trace:
+                        order.append(seq)
                 elif row["event"] == "DONE":
-                    assert open_jobs[row["id"]], f"{csv_name}: DONE without ACCEPT: {row}"
-                    if open_jobs[row["id"]].popleft() == trace:
-                        lats.append(int(row["engine_lat"]))
-        assert not any(open_jobs.values()), f"{csv_name}: jobs without a DONE"
+                    assert seq in ops, f"{csv_name}: DONE without ACCEPT: {row}"
+                    done[seq] = int(row["engine_lat"])
+        assert set(done) == set(ops), f"{csv_name}: jobs without a DONE: {sorted(set(ops) - set(done))}"
+        n_accept = len(order)
+        lats = [done[q] for q in order]
         vecs = _vec_lines(src, len(c["operands"]), c["mnemonic"] + "_cls")
         assert n_accept == len(lats) == len(vecs), \
             f"{c['name']}: {n_accept} accepts, {len(lats)} done, {len(vecs)} VEC lines"
