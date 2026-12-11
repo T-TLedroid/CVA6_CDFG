@@ -29,10 +29,12 @@ module cdfg_tb (
   import cvxif_instr_pkg::*;
 
   // ---- concrete type bindings for the parameterized engine ----
-  // id_t is wide enough that next_id never wraps within a run (~450 jobs), so a
-  // job id is never reused while its seen[]/seen_data[] entry is still live.
+  // id_t is wide enough that next_id never wraps within a run, so a job id is
+  // never reused while its monitor entries are still live; take_id() stops the
+  // run with $fatal if it would wrap.
   typedef logic [0:0]        hartid_t;
-  typedef logic [9:0]        id_t;
+  typedef logic [11:0]       id_t;
+  localparam int unsigned    NID = 1 << $bits(id_t);  // monitor array entries
   typedef logic [2:0][31:0]  registers_t;            // NrRgprPorts == 3
   typedef struct packed {
     hartid_t hartid;
@@ -51,6 +53,16 @@ module cdfg_tb (
   logic       commit_valid;
   x_commit_t  commit;
   logic       result_ready;
+  // result_ready comes from the test sequence (set_rdy) or, with rdy_rand_en,
+  // from a pseudo-random source that is low about a quarter of the cycles.
+  logic        rdy_man, rdy_rand_en, rnd_rdy_q;
+  logic [31:0] rdy_lcg_q;
+  always_ff @(posedge clk) begin
+    if (!rst_n) rdy_lcg_q <= 32'h2468_ACE1;
+    else        rdy_lcg_q <= rdy_lcg_q * 32'd1664525 + 32'd1013904223;
+  end
+  assign rnd_rdy_q    = (rdy_lcg_q[31:30] != 2'b00);
+  assign result_ready = rdy_rand_en ? rnd_rdy_q : rdy_man;
   logic        queue_free;
   logic        result_valid;
   hartid_t     result_hartid;
@@ -134,38 +146,49 @@ module cdfg_tb (
 
   // ---- result monitor + expected-value storage ----
   // seen[jid]==1 once a result for jid has transferred (result_valid && result_ready).
+  // The monitors below are the only writers of their variables (IEEE 1800
+  // 9.2.2.4): cleared at reset and, per job, when the engine captures it.
   id_t         next_id;
-  logic        seen [1024];
-  logic [31:0] seen_data [1024];
+  logic        seen [NID];
+  logic [31:0] seen_data [NID];
   int          transfer_count;
-  logic [31:0] exp_data [1024];
+  logic [31:0] exp_data [NID];
+  logic        captured;            // the engine takes the offered job this cycle
+  assign captured = issue_valid && queue_free;
 
   always_ff @(posedge clk) begin
-    if (rst_n && result_valid && result_ready) begin
-      seen[result_id] <= 1'b1;
-      seen_data[result_id] <= result_data;
-      transfer_count <= transfer_count + 1;
-    end
     if (!rst_n) begin
       transfer_count <= 0;
+      seen      <= '{default: 1'b0};   // whole arrays: Verilator 5.008 has no
+      seen_data <= '{default: '0};     // non-blocking array writes in a for loop
+    end else begin
+      if (captured) seen[id] <= 1'b0;
+      if (result_valid && result_ready) begin
+        seen[result_id]      <= 1'b1;
+        seen_data[result_id] <= result_data;
+        transfer_count       <= transfer_count + 1;
+      end
     end
   end
 
   // ---- engine latency monitor (step 9e) ----
   // meas_lat[jid]: cycles from the provider's start (the job's dispatch) to the
-  // first cycle with done high, as the event trace's engine_lat. n_kill_on_done
-  // counts kills sampled in a cycle where the running job's done is high.
-  // xfer_seq[jid]: position of jid's result among all result transfers.
+  // first cycle with done high, as the event trace's engine_lat; -1 until then.
+  // n_kill_on_done counts kills sampled in a cycle where the running job's done
+  // is high. xfer_seq[jid]: position of jid's result among all result transfers.
   int unsigned mon_cyc, mon_start, n_kill_on_done, n_xfer;
   logic        mon_done_seen;
-  int          meas_lat [1024];
-  int unsigned xfer_seq [1024];
+  int          meas_lat [NID];
+  int unsigned xfer_seq [NID];
 
   always_ff @(posedge clk) begin
     if (!rst_n) begin
       mon_cyc <= 0; mon_start <= 0; mon_done_seen <= 1'b0; n_kill_on_done <= 0; n_xfer <= 0;
+      meas_lat <= '{default: -1};
+      xfer_seq <= '{default: 0};
     end else begin
       mon_cyc <= mon_cyc + 1;
+      if (captured) meas_lat[id] <= -1;
       if (dut.prov_start) begin
         mon_start     <= mon_cyc;
         mon_done_seen <= 1'b0;
@@ -197,9 +220,13 @@ module cdfg_tb (
     end
   endtask
 
-  task clear_seen(input id_t jid);
-    begin seen[jid] = 1'b0; end
-  endtask
+  // The next job id. A wrap would reuse ids whose monitor entries are live.
+  function automatic id_t take_id();
+    id_t jid = next_id;
+    next_id = next_id + 1;
+    if (next_id == '0) $fatal(1, "[cdfg_tb] job ids wrapped: widen id_t");
+    return jid;
+  endfunction
 
   // ---- primitive driver tasks ----
   // Advance n posedges.
@@ -218,7 +245,7 @@ module cdfg_tb (
     begin
       @(negedge clk);
       while (!queue_free) @(negedge clk);   // never issue into a full queue
-      jid            = next_id; next_id = next_id + 1;
+      jid            = take_id();
       issue_valid    = 1'b1;
       opcode         = op;
       latency_sel    = lat;
@@ -244,7 +271,7 @@ module cdfg_tb (
                          output id_t jid);
     begin
       @(negedge clk);
-      jid            = next_id; next_id = next_id + 1;
+      jid            = take_id();
       issue_valid    = 1'b1;
       opcode         = op;
       latency_sel    = lat;
@@ -267,7 +294,7 @@ module cdfg_tb (
     begin
       @(negedge clk);
       while (!queue_free) @(negedge clk);
-      jid            = next_id; next_id = next_id + 1;
+      jid            = take_id();
       issue_valid    = 1'b1;
       by_idx         = 1'b1;
       idx_ov         = cdfg_cfg_pkg::cdfg_idx_t'(idx);
@@ -280,7 +307,6 @@ module cdfg_tb (
       commit.hartid  = '0;
       commit.id      = jid;
       commit.commit_kill = 1'b0;
-      meas_lat[jid]  = -1;
       @(posedge clk);
       @(negedge clk);
       issue_valid  = 1'b0;
@@ -310,7 +336,7 @@ module cdfg_tb (
   endtask
 
   task set_rdy(input logic r);
-    begin result_ready = r; end
+    begin rdy_man = r; end
   endtask
 
   // Wait for jid's result, then check it equals expected.
@@ -360,10 +386,10 @@ module cdfg_tb (
   initial begin
     // init
     issue_valid = 0; opcode = ILLEGAL; latency_sel = 0; hartid = 0; id = 0;
-    rd = 0; registers = '0; commit_valid = 0; commit = '0; result_ready = 1;
-    next_id = 0; transfer_count = 0; n_pass = 0; n_fail = 0;
+    rd = 0; registers = '0; commit_valid = 0; commit = '0; rdy_man = 1; rdy_rand_en = 0;
+    next_id = 0; n_pass = 0; n_fail = 0;
     by_idx = 0; idx_ov = '0; param_ov = '0;
-    for (int i = 0; i < 1024; i = i + 1) begin seen[i] = 0; seen_data[i] = 0; exp_data[i] = 0; meas_lat[i] = -1; end
+    for (int i = 0; i < NID; i = i + 1) exp_data[i] = 0;
 
     repeat (20) @(posedge clk);   // past reset
 
@@ -373,7 +399,6 @@ module cdfg_tb (
       cur_test = "delay_functional";
       for (int lat = 0; lat <= 4; lat++) begin
         a = 32'h1000_0000 + lat*7 + 3;
-        clear_seen(j);
         exp_data[j] = a;   // rd = rs1
         do_issue(DELAY, lat[2:0], a, 32'h0, 32'h0, 5'd10, 1'b1, j);
         expect_result(j, a);
@@ -387,7 +412,6 @@ module cdfg_tb (
       for (int lat = 0; lat <= 3; lat++) begin
         a = 32'h3 + lat; b = 32'h7 - lat; c = 32'h2 + lat;
         exp = cdfg_ref(a,b,c);
-        clear_seen(j);
         exp_data[j] = exp;
         do_issue(CDFG_DEMO, lat[2:0], a, b, c, 5'd11, 1'b1, j);
         expect_result(j, exp);
@@ -400,7 +424,6 @@ module cdfg_tb (
       cur_test = "queue_depth";
       tick(5);
       a0 = 32'hAAAA; a1 = 32'hBBBB;
-      clear_seen(j0); clear_seen(j1);
       exp_data[j0] = a0; exp_data[j1] = a1;
       do_issue(DELAY, 3'd3, a0, 0, 0, 5'd10, 1'b1, j0);  // 8-cycle job
       do_issue(DELAY, 3'd3, a1, 0, 0, 5'd12, 1'b1, j1);  // accepted while #0 runs
@@ -444,7 +467,6 @@ module cdfg_tb (
       cur_test = "result_backpressure";
       widths[0]=1; widths[1]=2; widths[2]=4; widths[3]=8;
       tick(5); set_rdy(1);
-      clear_seen(j);
       do_issue(DELAY, 3'd0, 32'hCAFE, 0, 0, 5'd9, 1'b1, j);  // quick result
       wait (result_valid == 1'b1);
       @(posedge clk);
@@ -463,7 +485,6 @@ module cdfg_tb (
         check(transfer_count == tc0 + 1, $sformatf("exactly one transfer on release (hold %0d)", widths[w]));
         check(seen[j], "job result recorded after release");
         if (widths[w] != 8) begin
-          clear_seen(j);
           do_issue(DELAY, 3'd0, 32'hBEEF + widths[w], 0, 0, 5'd9, 1'b1, j);
           wait (result_valid == 1'b1);
           @(posedge clk); d0 = result_data;
@@ -479,7 +500,6 @@ module cdfg_tb (
       tick(5);
       do_issue(DELAY, 3'd4, 32'hA1, 0, 0, 5'd10, 1'b1, jA);  // long, running
       do_issue(DELAY, 3'd4, 32'hB2, 0, 0, 5'd11, 1'b1, jB);  // queued behind A
-      clear_seen(jB);
       do_kill(jB);                       // kill before B dispatches
       expect_no_result(jB, 50);          // B never produces a result
       check(seen[jA], "A still completes");  // A unaffected
@@ -493,7 +513,6 @@ module cdfg_tb (
       tick(5);
       do_issue(DELAY, 3'd4, 32'hC3, 0, 0, 5'd10, 1'b1, j);  // 16-cycle, running
       tick(3);                            // mid-compute
-      clear_seen(j);
       do_kill(j);
       expect_no_result(j, 50);            // aborted -> no result
     end
@@ -506,7 +525,6 @@ module cdfg_tb (
       do_issue(DELAY, 3'd0, 32'hD4, 0, 0, 5'd10, 1'b1, j);  // quick compute
       wait (result_valid == 1'b1);        // compute done, buffered, held by !ready
       @(posedge clk);
-      clear_seen(j);
       do_kill(j);                         // kill the buffered result
       set_rdy(1);
       expect_no_result(j, 20);            // buffered result deleted -> no transfer
@@ -524,7 +542,6 @@ module cdfg_tb (
       // race. The RTL rule "kill wins over engine_done" is the deposit_now =
       // ... && !eng_killed_now gate plus the killed-first FSM branch.
       tick(16);
-      clear_seen(j);
       do_kill(j);
       expect_no_result(j, 30);            // kill wins -> no result
     end
@@ -535,7 +552,6 @@ module cdfg_tb (
       cur_test = "commit_gate";
       tick(5); set_rdy(1);
       a = 32'hF6;
-      clear_seen(j);
       do_issue_nocommit(DELAY, 3'd0, a, 0, 0, 5'd10, j);  // no commit at issue
       // compute finishes quickly but result must stay private (no commit_seen)
       tick(10);
@@ -593,7 +609,6 @@ module cdfg_tb (
       tick(5);
       do_issue_idx(cdfg_cfg_pkg::CDFG_IDX_VARMUL, '0, 32'h55, 32'hFFFF_FFFF, 32'h0, 5'd12, j);
       tick(5);                            // mid-compute (32-cycle job)
-      clear_seen(j);
       do_kill(j);
       expect_no_result(j, 60);            // aborted -> no result
       varmul_case(32'h0000_0101, 32'h0000_0303, "after abort");  // provider usable again
@@ -608,7 +623,6 @@ module cdfg_tb (
       // kill is sampled in the done cycle; n_kill_on_done confirms it.
       do_issue_idx(cdfg_cfg_pkg::CDFG_IDX_VARMUL, '0, 32'h77, 32'h0000_8000, 32'h0, 5'd12, j);
       tick(16);
-      clear_seen(j);
       do_kill(j);
       expect_no_result(j, 30);            // kill wins -> no result
       check(n_kill_on_done == k0 + 1, "the kill was sampled in the done cycle");
