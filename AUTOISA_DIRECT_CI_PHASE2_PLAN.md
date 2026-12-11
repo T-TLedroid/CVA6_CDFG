@@ -22,7 +22,7 @@
 | Cleanup after step 8 | **Done** (2026-12-10) | Docs and test tooling, no behaviour change: the orphan `events.csv` / `latency.csv` removed, stage 2 writes to a fixed output directory, the step-8 rs3 note corrected, two engine comments. Evidence below |
 | Decode-path timing (after step 8) | **Done** (2026-12-10) | Report only: the coprocessor's issue path back to the core, `cdfg_decode()` -> `issue_ready`, 0.37 ns (0.22 of the core multiplier) with the 2-entry table; closes the timing README's step-7 item. Evidence below |
 | 9 Variable-latency provider | **Done** (2026-12-10) | §4.3; decisions 12-14 in §7. `varmul`, a shift-add multiply whose latency is the bit length of rs2, added as a table entry and a provider: no change to the engine, the dispatcher or the coprocessor; the RTL change is the provider and the two generated files (the file lists, scripts and tests needed hand edits, listed below the §4 table). Through the core (directed and randomized, latency checked against the table) and through the engine (unit testbench, 664 checks). Evidence below |
-| R rs3 fault | **Done** (2026-12-10) | §4.4; decision 14. The coprocessor's nine `NrRgprPorts == 3` guards test `>= 3`; `cvxif_cdfg_rs3_raw` passes and runs in the one command (ten full-core tests). The differential's reference gets the same fix: 28/28 pairs identical. Evidence below |
+| R rs3 fault | **Done** (2026-12-10) | §4.4; decision 14. The coprocessor's nine `NrRgprPorts == 3` guards test `>= 3`; `cvxif_cdfg_rs3_raw` passes and runs in the one command (ten full-core tests). The differential's reference gets the same fix: 28/28 pairs identical. R.4 (decision 15): `ADD_RS3_R` writes its rd field instead of a fixed x10; `cvxif_add_rs3_rtype` runs in the one command (eleven full-core tests); with both fixes in the reference, 31/31 pairs identical. Evidence below |
 | 10-15 | Not started | |
 
 **Evidence for step 3** (the refactor is required to change nothing observable):
@@ -540,7 +540,36 @@ step 9).
     that, as arithmetic on the traces, not from waveforms. A scratch test (outside the repo)
     confirmed on cv32a65x that the result goes to x10 even when the instructions are spaced.
     `cvxif_full.S`'s comment "result in a2", added in the step-8 follow-ups, was wrong and is
-    corrected. Open: §6 risk 6.
+    corrected. Open: §6 risk 6. *(Fixed in R.4, below.)*
+- R.4 (`e5f2e1eaa`, decision 15): `ADD_RS3_R` writes its rd field. One command green with
+  eleven full-core tests; `results/` unchanged; the ten other tests keep their cycle and
+  `ACCEPT` counts; the core warning list is identical (136 lines); the 12 gated timing pairs
+  and the issue-path report (0.40 ns) are unchanged. `cvxif_add_rs3_rtype` passes on cv32a65x
+  after 1,437 cycles, with no `ACCEPT` (it runs on the ALU path, not the engine).
+- One-off break: the destination back to x10 (`rd_n = 5'b01010;`), `cvxif_add_rs3_rtype` on
+  cv32a65x, the file restored from `HEAD` and its sha256 checked: `FAILED`, tohost = 62,
+  cases 1-5. The first version of the test passed case 5 (rd = x0) under this break
+  (tohost = 30). Its only x10 read came right after the instruction, and since the core does
+  not know the instruction writes x10, that read got the old value: the hazard itself hid
+  the write. Case 5 now also reads x10 a few instructions later. This was changed before the
+  R.4 commit was final, and the one command was rerun on it.
+- Differential, alone, on `e5f2e1eaa`, against `2d1b07e68 + step-R fixes` (8 guards and 1
+  destination, `--ref-patch step-r`): PASS, 31/31 pairs identical. These are the 28 from
+  step R plus `cvxif_add_rs3_rtype` on cv32a60x (1,585 cycles), cv32a65x (1,437) and the
+  64-bit target (4,390). The test is in `PAIRS64` too, which the R.4 plan did not say: it is
+  CUSTOM-3 and uses only registers, so it builds and is offloaded there. Every existing test
+  keeps its cycle count on every target, on both sides; the canary `cvxif_cdfg_class` fails
+  on Phase 1 on both 32-bit targets; the Phase-2-only tests pass.
+- Footprint, against the step-R run saved in `tools/stepR_baseline/phase1_diff_R`:
+  - only `cvxif_full` differs, on cv32a60x and cv32a65x, on both sides, with its cycle counts
+    unchanged. Its three `ADD_RS3_R` now write x12 (a2, the rd field): 0x666666, 0x999999,
+    0xcccccc on both targets. Before, they wrote x10: 0x666666, 0xbbbbbb, 0x1444443 on
+    cv32a60x and 0x666666, 0x999999, 0x1222221 on cv32a65x;
+  - the 64-bit target: traces and events byte-identical;
+  - in `cvxif_add_rs3_rtype`, all 14 `ADD_RS3_R` commits write the rd field, on every target
+    and side (the two with rd = x0 write nothing).
+
+  This run is saved in `tools/stepR_baseline/phase1_diff_R4` (git-ignored).
 
 **State of the RTL.** Changed: `core/cvxif_example/cdfg_engine.sv` (lifecycle only since
 step 3; since step 6 the queue holds the table index and parameter field instead of the
@@ -552,7 +581,7 @@ since 7c a simulation-only check stops the run if `instr_decoder` also claims su
 instruction, decision 9; step R: it waits for rs3 whenever `NrRgprPorts >= 3`),
 `include/cvxif_instr_pkg.sv` (7c: the `DELAY` / `CDFG_DEMO` entries are gone, their `opcode_t`
 values stay), `instr_decoder.sv` (7c: back to the upstream file; step R: its rs3 guard),
-`copro_alu.sv` (step R: its seven rs3 guards),
+`copro_alu.sv` (step R: its seven rs3 guards; R.4: `ADD_RS3_R` writes its rd field),
 new `cdfg_prov_delay.sv`, `cdfg_prov_demo.sv`, `cdfg_prov_varmul.sv` (step 9),
 `cdfg_dispatch.sv` and the generated `cdfg_prov_bank.sv`, the file lists (which now also
 carry `include/cdfg_cfg_pkg.sv`). `cdfg_prov_legacy.sv` is deleted. Unchanged: all core
@@ -1166,7 +1195,8 @@ Decision 14 gives the fix a step of its own. Checked before planning:
 **R.3** (added after R.2) The step-R claims scoped to the guard fault; `ADD_RS3_R`'s fixed
 x10 destination classified and recorded as §6 risk 6.
 
-**R.4** (planned 2026-12-10, decision 15) `ADD_RS3_R` writes its rd field:
+**R.4** (done 2026-12-10, `e5f2e1eaa`, decision 15; evidence in §0) `ADD_RS3_R` writes its
+rd field:
 - `copro_alu.sv`: `rd_n = 5'b01010;` becomes `rd_n = rd_i;` in the `ADD_RS3_R` case. The
   encoding and the decode entry stay as they are. `cus_add_rs3_rtype rs1, rs2, rs3` then means
   rs3 = rs1 + rs2 + rs3. With rd = x0, rs3 reads 0 and the result is dropped. The core already
@@ -1258,7 +1288,8 @@ The existing demo is a fixed 3-stage mul/add/xor graph. The new CDFG should diff
    later synthesis; keep provider outputs registered.
 5. **Scope creep.** Runtime interpretation of arbitrary graphs and multi-engine concurrency are
    explicitly out of scope (per the configuration plan).
-6. **`ADD_RS3_R` destination** (found 2026-12-10 after step R, not fixed, not an rs3 fault).
+6. **`ADD_RS3_R` destination** (found 2026-12-10 after step R, fixed in step R.4, not an rs3
+   fault).
    The upstream example's `cus_add_rs3_rtype` (CUSTOM-3, funct7 4) reads rs3 from its rd field,
    and `copro_alu.sv` writes the result to a fixed x10. The core's decoder takes the rd field
    as the destination, and its scoreboard keeps that until the result arrives with x10
@@ -1273,7 +1304,8 @@ The existing demo is a fixed 3-stage mul/add/xor graph. The new CDFG should diff
      `core/cvxif_example/` that the differential's precondition refuses.
 
    None blocks the CDFG work: no CDFG uses this instruction.
-   *Decided 2026-12-10 (decision 15): the coprocessor writes the rd field; step R.4 (§4.4).*
+   *Decided 2026-12-10 (decision 15): the coprocessor writes the rd field. Done in step R.4
+   (§4.4, evidence in §0): regression test `cvxif_add_rs3_rtype.S`, in the one command.*
 
 ## 7. Decisions (resolved)
 

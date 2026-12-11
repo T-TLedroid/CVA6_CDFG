@@ -100,9 +100,10 @@ A real fix lives in the core's rs3 forwarding/scoreboard, out of Phase-1 scope.
 > reproducer passes on both targets, with one `ACCEPT` per CDFG instruction, and runs in the
 > regression command. This limitation is not closed: Phase 1's randomized `cus_cdfg_demo`
 > through the core was not rerun, and no new one is written; the unit TB still covers it.
-> A separate, pre-existing issue: the upstream `ADD_RS3_R` writes x10 while the core tracks
-> its rd field, so back-to-back dependent uses read wrong values on both targets (Phase-2
-> plan §6 risk 6).
+> A separate, pre-existing issue, fixed in Phase 2 step R.4: the upstream `ADD_RS3_R` wrote
+> x10 while the core tracked its rd field, so back-to-back dependent uses read wrong values
+> on both targets. It now writes its rd field (Phase-2 plan §6 risk 6, decision 15;
+> regression test `cvxif_add_rs3_rtype.S`).
 
 ### ⚠️ Structure
 The spec *suggests* three RTL files; all three blocks (queue / engine / result

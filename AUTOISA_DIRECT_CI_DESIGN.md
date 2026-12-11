@@ -215,9 +215,12 @@ results as soon as compute completes.
   tests do without checking the result (plan §4.4). The step-8 differential gives its
   Phase-1 reference the same fix. Passing `NrRgprPorts / NrIssuePorts` from `ariane.sv`
   would have been the alternative; it changes a file outside `core/cvxif_example/`.
-  Not part of this fault: the upstream `ADD_RS3_R` writes a fixed x10 while the core tracks
-  its rd field (which names rs3), so a dependent instruction close behind it reads wrong
-  values (plan §6 risk 6).
+  Not part of this fault, fixed separately in step R.4 (decision 15): the upstream
+  `ADD_RS3_R` wrote a fixed x10 while the core tracked its rd field (which names rs3), so a
+  dependent instruction close behind it read wrong values. It now writes the rd field:
+  `cus_add_rs3_rtype rs1, rs2, rs3` means rs3 = rs1 + rs2 + rs3, and the core's hazard
+  tracking names the register written. Regression test `cvxif_add_rs3_rtype.S` (plan §6
+  risk 6).
 - **Accept pulse**: `cdfg_push = is_cdfg_op && cdfg_rs_ready && queue_free`.
 - **Result arbitration**: the ALU result is a single-cycle pulse with no buffer,
   so it takes priority; the CDFG result (buffered) is granted on any ALU-idle
@@ -288,11 +291,14 @@ a delay/varmul/demo queue and 132 randomized vectors.
 - `verif/tests/custom/cv_xif/cvxif_cdfg_varmul.S`, `autoisa_direct_ci_varmul.c` — `cus_varmul`
   through the real core: 84 directed cases whose measured latencies are checked against the
   table, and 167 randomized vectors against a C reference (Phase 2 step 9d).
+- `verif/tests/custom/cv_xif/cvxif_cdfg_rs3_raw.S`, `cvxif_add_rs3_rtype.S` — regression tests
+  of step R: instructions that read an rs3 still being written (R.1), and `ADD_RS3_R`'s
+  destination (R.4).
 
 **Modified**
 - `core/cvxif_example/include/cvxif_instr_pkg.sv` — `DELAY`/`CDFG_DEMO` opcodes + entries (Phase 2 step 7c removed the two entries; the opcode values stay for the frozen Phase-1 engine and the testbenches).
 - `core/cvxif_example/instr_decoder.sv` — emitted `latency_sel_o` (Phase 2 step 7c restored the upstream file; step R changed its rs3 guard to `NrRgprPorts >= 3`).
-- `core/cvxif_example/copro_alu.sv` — the MAC unit (Phase 1); since Phase 2 step R its rs3 guards test `NrRgprPorts >= 3`.
+- `core/cvxif_example/copro_alu.sv` — the MAC unit (Phase 1); since Phase 2 step R its rs3 guards test `NrRgprPorts >= 3`, and since step R.4 `ADD_RS3_R` writes its rd field instead of x10.
 - `core/cvxif_example/cvxif_example_coprocessor.sv` — engine instance, issue routing, result arbiter, commit/backpressure wiring; since Phase 2 step 6 also `cdfg_decode()` of the instruction for the engine, and since step 7b the CDFG issue path that answers CDFG instructions from the table; since step 7c a simulation-only check that `instr_decoder` and `cdfg_decode()` never both claim an instruction.
 - `core/include/issue_stage.sv`, `core/issue_read_operands.sv`, `core/include/build_config_pkg.sv` — rs3 forwarding fixes.
 - `core/Flist.cva6`, `core/Flist.cva6_gate` — added `include/cdfg_cfg_pkg.sv`, `cdfg_engine.sv`, `cdfg_prov_delay.sv`, `cdfg_prov_demo.sv`, `cdfg_prov_varmul.sv`, `cdfg_prov_bank.sv` and `cdfg_dispatch.sv`.
@@ -313,7 +319,8 @@ python3 cva6.py --testlist=../tests/testlist_cvxif.yaml --test cvxif_cdfg_demo \
     --iss_yaml cva6.yaml --target cv32a65x --iss=$DV_SIMULATORS $DV_OPTS
 # likewise: --test cvxif_delay , --test cvxif_mac , --test cvxif_cdfg_class ,
 #           --test cvxif_cdfg_class_illegal , --test cvxif_cdfg_varmul ,
-#           --test autoisa_direct_ci_varmul , --test cvxif_cdfg_rs3_raw
+#           --test autoisa_direct_ci_varmul , --test cvxif_cdfg_rs3_raw ,
+#           --test cvxif_add_rs3_rtype
 ```
 
 The whole suite (unit testbench, all directed tests, CSV reports, and the Phase-2 stages:

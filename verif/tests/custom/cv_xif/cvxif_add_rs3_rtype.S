@@ -24,9 +24,10 @@
 #   case 5  rd = x0: the result is dropped, x10 keeps its sentinel, read both
 #           right after the instruction and a few instructions later
 #
-# With the upstream destination (x10), cases 1-5 fail. A read of x10 right after
-# the instruction is not enough to see that: the core does not know the
-# instruction writes x10, so such a read can get the old value.
+# With the upstream destination (x10), cases 1-5 fail (checked on cv32a65x,
+# 2026-12-10). A read of x10 right after the instruction is not enough to see
+# that: the core does not know the instruction writes x10, so such a read can get
+# the old value.
 #
 # Every case runs twice (the second run with a warm instruction cache) and is
 # checked in both runs. The test does not stop at a failing case: case n sets
