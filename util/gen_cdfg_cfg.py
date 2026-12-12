@@ -11,6 +11,8 @@ core/cvxif_example/, and writes
                                                   latency expressions as functions)
   verif/tests/custom/cv_xif/cvxif_cdfg_macros.h  (tests: the <mnemonic>_cls assembler
                                                   macros and the ids no CDFG uses)
+  verif/tests/custom/cv_xif/cvxif_cdfg_ref.h     (tests: the reference and latency in
+                                                  C, and cdfg_exec() to issue a CDFG)
 
     python3 util/gen_cdfg_cfg.py            # (re)generate
     python3 util/gen_cdfg_cfg.py --check    # exit 1 if a committed file is stale
@@ -34,6 +36,7 @@ DEFAULT_SV = os.path.join(REPO, "core", "cvxif_example", "include", "cdfg_cfg_pk
 DEFAULT_BANK = os.path.join(REPO, "core", "cvxif_example", "cdfg_prov_bank.sv")
 DEFAULT_REF = os.path.join(REPO, "verif", "tb", "cvxif_cdfg", "cdfg_ref_pkg.sv")
 DEFAULT_MACROS = os.path.join(REPO, "verif", "tests", "custom", "cv_xif", "cvxif_cdfg_macros.h")
+DEFAULT_C_REF = os.path.join(REPO, "verif", "tests", "custom", "cv_xif", "cvxif_cdfg_ref.h")
 PROVIDER_DIR = os.path.join(REPO, "core", "cvxif_example")
 
 SCHEMA_VERSION = 1
@@ -261,6 +264,41 @@ def sv_expr(text, names):
         op = {ast.Add: "+", ast.Sub: "-", ast.Mult: "*", ast.BitAnd: "&", ast.BitOr: "|",
               ast.BitXor: "^", ast.LShift: "<<", ast.RShift: ">>"}[type(node.op)]
         return f"cdfg_w({tr(node.left)} {op} {tr(node.right)}, xlen)"
+
+    return tr(ast.parse(text, mode="eval"))
+
+
+def c_expr(text, names):
+    """C for a validated expression, computing exactly what eval_expr(text, env,
+    CDFG_XLEN) computes: every value is a cdfg_reg_t (uint32_t or uint64_t, so the
+    arithmetic is modulo 2**CDFG_XLEN), cast after every operation, comparisons
+    are unsigned, and a shift by CDFG_XLEN or more gives 0 (cdfg_shl / cdfg_shr;
+    C leaves such a shift undefined). names maps each name to a C expression of
+    type cdfg_reg_t."""
+    def tr(node):
+        if isinstance(node, ast.Expression):
+            return tr(node.body)
+        if isinstance(node, ast.Constant):
+            return f"((cdfg_reg_t)0x{node.value & M64:x}ULL)"
+        if isinstance(node, ast.Name):
+            return names[node.id]
+        if isinstance(node, ast.UnaryOp):
+            op = {ast.USub: "-", ast.Invert: "~"}[type(node.op)]
+            return f"((cdfg_reg_t){op}{tr(node.operand)})"
+        if isinstance(node, ast.Call):   # bitlen(), the only function
+            return f"cdfg_{node.func.id}({tr(node.args[0])})"
+        if isinstance(node, ast.IfExp):
+            cond = node.test
+            op = {ast.Lt: "<", ast.LtE: "<=", ast.Gt: ">", ast.GtE: ">=", ast.Eq: "==",
+                  ast.NotEq: "!="}[type(cond.ops[0])]
+            return (f"(({tr(cond.left)} {op} {tr(cond.comparators[0])}) ? {tr(node.body)}"
+                    f" : {tr(node.orelse)})")
+        if isinstance(node.op, (ast.LShift, ast.RShift)):
+            fn = "cdfg_shl" if isinstance(node.op, ast.LShift) else "cdfg_shr"
+            return f"{fn}({tr(node.left)}, {tr(node.right)})"
+        op = {ast.Add: "+", ast.Sub: "-", ast.Mult: "*", ast.BitAnd: "&", ast.BitOr: "|",
+              ast.BitXor: "^"}[type(node.op)]
+        return f"((cdfg_reg_t)({tr(node.left)} {op} {tr(node.right)}))"
 
     return tr(ast.parse(text, mode="eval"))
 
@@ -511,18 +549,36 @@ def check_providers(table, provider_dir=PROVIDER_DIR):
 # --------------------------------------------------------------------------
 # Rendering
 # --------------------------------------------------------------------------
+def _insn(c, cls, reg, param):
+    """GNU as .insn line of a CDFG's class encoding; reg(r) is the text of
+    register r (rd, rs1, rs2, rs3) where the CDFG uses it, param the text of the
+    parameter field."""
+    regs = {op["reg"] for op in c["operands"]}
+    args = [cls["opcode_name"], f"0x{c['id']:x}", param,
+            reg("rd") if c["writeback"] else "x0",
+            reg("rs1") if "rs1" in regs else "x0", reg("rs2") if "rs2" in regs else "x0"]
+    if c["uses_rs3"]:
+        args.append(reg("rs3"))
+    return ".insn r " + ", ".join(args)
+
+
 def insn_template(c, cls, prefix=""):
     """GNU as .insn line that assembles the class encoding of a CDFG. prefix goes
     before every register and parameter name ("\\" for the body of a .macro)."""
-    regs = {op["reg"] for op in c["operands"]}
     param = " | ".join(f"({prefix}{p['name']} << {p['lsb']})" if p["lsb"] else prefix + p["name"]
                        for p in c["params"]) or "0"
-    args = [cls["opcode_name"], f"0x{c['id']:x}", param,
-            prefix + "rd" if c["writeback"] else "x0",
-            prefix + "rs1" if "rs1" in regs else "x0", prefix + "rs2" if "rs2" in regs else "x0"]
-    if c["uses_rs3"]:
-        args.append(prefix + "rs3")
-    return ".insn r " + ", ".join(args)
+    return _insn(c, cls, lambda r: prefix + r, param)
+
+
+def c_exec_insns(c, cls):
+    """The inline-assembly .insn line of each legal parameter value of a CDFG,
+    in param_values() order, for cdfg_exec() in cvxif_cdfg_ref.h: rd is %0 (if
+    the CDFG writes it), then the registers it reads in rs1, rs2, rs3 order;
+    the parameter field is the value itself (an assembler literal)."""
+    read = [op["reg"] for op in c["operands"]]
+    num = {r: f"%{i + int(c['writeback'])}" for i, r in enumerate(read)}
+    num["rd"] = "%0"
+    return [_insn(c, cls, num.get, f"0x{pv:x}") for pv in param_values(c)]
 
 
 def macro_args(c):
@@ -891,6 +947,177 @@ def render_macros(table, yaml_rel="config/cdfg/cdfg_table.yaml"):
     return "\n".join(out) + "\n"
 
 
+def render_c_ref(table, yaml_rel="config/cdfg/cdfg_table.yaml"):
+    """C header for the full-core tests: each CDFG's reference and latency (c_expr,
+    modulo 2^CDFG_XLEN), its legal parameter values, and cdfg_exec(), which issues
+    it with one of them (RISC-V only)."""
+    cls, cdfgs = table["class"], table["cdfgs"]
+    out = []
+    w = out.append
+
+    def label(c):
+        return f"CDFG_IDX_{c['name'].upper()}"
+
+    def names_of(c):
+        m = {op["name"]: op["reg"] for op in c["operands"]}
+        for p in c["params"]:
+            m[p["name"]] = (f"((cdfg_reg_t)((param >> {p['lsb']}) & "
+                            f"0x{(1 << p['width']) - 1:x}u))")
+        return m
+
+    def case_fn(fname, what, key):
+        w(f"static inline cdfg_reg_t {fname}(unsigned idx, cdfg_reg_t rs1, cdfg_reg_t rs2,")
+        w(f"{' ' * (len(fname) + 26)}cdfg_reg_t rs3, unsigned param) {{")
+        w("    (void)rs1; (void)rs2; (void)rs3; (void)param;")
+        w("    switch (idx) {")
+        for c in cdfgs:
+            if c[key] is None:
+                w(f"    case {label(c)}: return 0;  /* {c['name']}: no {what} */")
+                continue
+            w(f"    case {label(c)}:  /* {c['name']}: {c[key]} */")
+            w(f"        return {c_expr(c[key], names_of(c))};")
+        w("    default: return 0;")
+        w("    }")
+        w("}")
+
+    w("// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0")
+    w("//")
+    w("// GENERATED FILE -- DO NOT EDIT.")
+    w(f"// Source : {yaml_rel}")
+    w("// Tool   : util/gen_cdfg_cfg.py   (python3 util/gen_cdfg_cfg.py --check verifies it)")
+    w("//")
+    w("// AutoISA Direct-CI CDFG reference model in C for the full-core tests (Phase 2,")
+    w("// decision 22): the table's `reference` and `latency` expressions as functions,")
+    w("// with the API of the testbench package cdfg_ref_pkg.sv (without its xlen")
+    w("// argument), and cdfg_exec(), which issues a CDFG through the core. Register")
+    w("// arithmetic modulo 2^CDFG_XLEN (default __riscv_xlen), latency too (decision 19);")
+    w("// util/test_gen_cdfg_cfg.py compares it with the generator's eval_expr() at XLEN")
+    w("// 32 and 64, and the encodings of cdfg_exec() with the table.")
+    w("//")
+    w("//   idx  name        reference / latency")
+    for i, c in enumerate(cdfgs):
+        w(f"//   {i:<4} {c['name']:<11} rd = {c['reference'] if c['reference'] else '-'}")
+        w(f"//   {'':<4} {'':<11} latency = {c['latency']}")
+    w("")
+    w("#ifndef CVXIF_CDFG_REF_H")
+    w("#define CVXIF_CDFG_REF_H")
+    w("")
+    w("#include <stdint.h>")
+    w("")
+    w("#ifndef CDFG_XLEN")
+    w("#  ifdef __riscv_xlen")
+    w("#    define CDFG_XLEN __riscv_xlen")
+    w("#  else")
+    w("#    error \"define CDFG_XLEN (32 or 64)\"")
+    w("#  endif")
+    w("#endif")
+    w("#if CDFG_XLEN == 64")
+    w("typedef uint64_t cdfg_reg_t;")
+    w("#elif CDFG_XLEN == 32")
+    w("typedef uint32_t cdfg_reg_t;")
+    w("#else")
+    w("#  error \"CDFG_XLEN must be 32 or 64\"")
+    w("#endif")
+    w("")
+    w(f"#define CDFG_NB {len(cdfgs)}")
+    for i, c in enumerate(cdfgs):
+        w(f"#define {label(c)} {i}")
+    w("")
+    w("// x << s and x >> s, 0 for a shift by CDFG_XLEN or more (as eval_expr and SV).")
+    w("static inline cdfg_reg_t cdfg_shl(cdfg_reg_t x, cdfg_reg_t s) {")
+    w("    return s >= CDFG_XLEN ? 0 : (cdfg_reg_t)(x << s);")
+    w("}")
+    w("static inline cdfg_reg_t cdfg_shr(cdfg_reg_t x, cdfg_reg_t s) {")
+    w("    return s >= CDFG_XLEN ? 0 : (cdfg_reg_t)(x >> s);")
+    w("}")
+    w("// The number of bits needed to write x, 0 for 0 (the table's bitlen()).")
+    w("static inline cdfg_reg_t cdfg_bitlen(cdfg_reg_t x) {")
+    w("    cdfg_reg_t n = 0;")
+    w("    while (x) { n++; x >>= 1; }")
+    w("    return n;")
+    w("}")
+    w("")
+    w("// The trace name of a CDFG (what the [cdfg] event lines print).")
+    w("static inline const char *cdfg_name(unsigned idx) {")
+    w("    switch (idx) {")
+    for c in cdfgs:
+        w(f"    case {label(c)}: return \"{c['name'].upper()}\";")
+    w("    default: return \"UNKNOWN\";")
+    w("    }")
+    w("}")
+    w("")
+    w("// The registers a CDFG reads, {rs3, rs2, rs1} (bit 0 = rs1).")
+    w("static inline unsigned cdfg_register_read(unsigned idx) {")
+    w("    switch (idx) {")
+    for c in cdfgs:
+        w(f"    case {label(c)}: return 0x{c['register_read']:x}u;")
+    w("    default: return 0u;")
+    w("    }")
+    w("}")
+    w("")
+    w("// The legal parameter-field values of a CDFG: cdfg_param_val(idx, k) for")
+    w("// k < cdfg_nb_param_vals(idx) (the product of each parameter's values).")
+    w("static inline unsigned cdfg_nb_param_vals(unsigned idx) {")
+    w("    switch (idx) {")
+    for c in cdfgs:
+        w(f"    case {label(c)}: return {len(param_values(c))}u;")
+    w("    default: return 0u;")
+    w("    }")
+    w("}")
+    w("static inline unsigned cdfg_param_val(unsigned idx, unsigned k) {")
+    w("    switch (idx) {")
+    for c in cdfgs:
+        vals = param_values(c)
+        w(f"    case {label(c)}: {{")
+        items = [f"0x{v:x}u" for v in vals]
+        rows = [items[i:i + 8] for i in range(0, len(items), 8)]
+        w(f"        static const unsigned v[{len(vals)}] = {{" +
+          (",\n" + " " * 41).join(", ".join(r) for r in rows) + "};")
+        w(f"        return k < {len(vals)}u ? v[k] : 0u;")
+        w("    }")
+    w("    default: return 0u;")
+    w("    }")
+    w("}")
+    w("")
+    w("// The value a CDFG writes to rd, modulo 2^CDFG_XLEN. rs1..rs3 are the operand")
+    w("// registers, param the parameter field as the engine passes it to the provider.")
+    case_fn("cdfg_ref_result", "writeback", "reference")
+    w("")
+    w("// Engine cycles from dispatch to done for one job; the same arguments.")
+    case_fn("cdfg_ref_latency", "latency", "latency")
+    w("")
+    w("#ifdef __riscv")
+    w("// Issue CDFG idx with its k-th legal parameter value (cdfg_param_val(idx, k))")
+    w("// through the core and return rd (0 for an unknown idx or k). Registers the")
+    w(f"// CDFG does not read are not used. Opcode {cls['opcode_name']}: the class runs on targets")
+    w("// without the F extension (Phase-2 decision 12).")
+    w("static inline cdfg_reg_t cdfg_exec(unsigned idx, unsigned k, cdfg_reg_t rs1,")
+    w("                                   cdfg_reg_t rs2, cdfg_reg_t rs3) {")
+    w("    cdfg_reg_t rd = 0;")
+    w("    (void)rs1; (void)rs2; (void)rs3;")
+    w("    switch (idx) {")
+    for c in cdfgs:
+        read = [op["reg"] for op in c["operands"]]
+        outs = '"=r"(rd)' if c["writeback"] else ""
+        ins = ", ".join(f'"r"({r})' for r in read)
+        w(f"    case {label(c)}:")
+        w("        switch (k) {")
+        for k, line in enumerate(c_exec_insns(c, cls)):
+            w(f"        case {k}: __asm__ volatile(\"{line}\" : {outs} : {ins} : \"memory\"); break;"
+              .replace(" :  : ", " : : "))
+        w("        default: break;")
+        w("        }")
+        w("        break;")
+    w("    default: break;")
+    w("    }")
+    w("    return rd;")
+    w("}")
+    w("#endif  // __riscv")
+    w("")
+    w("#endif  // CVXIF_CDFG_REF_H")
+    return "\n".join(out) + "\n"
+
+
 def render_list(table):
     cls = table["class"]
     lines = [f"class {cls['name']}: opcode {cls['opcode_name']} (7'b{cls['opcode']:07b}), "
@@ -914,6 +1141,8 @@ def main(argv=None):
                     help="generated testbench reference package")
     ap.add_argument("--macros-out", default=DEFAULT_MACROS,
                     help="generated assembler macros for the full-core tests")
+    ap.add_argument("--c-out", default=DEFAULT_C_REF,
+                    help="generated C reference header for the full-core tests")
     ap.add_argument("--check", action="store_true",
                     help="do not write; exit 1 if a generated file is missing or stale")
     ap.add_argument("--list", action="store_true", help="print the table and exit")
@@ -938,7 +1167,8 @@ def main(argv=None):
     for path, text in ((args.sv_out, render_sv(table, yaml_rel)),
                        (args.bank_out, render_bank(table, yaml_rel)),
                        (args.ref_out, render_ref(table, yaml_rel)),
-                       (args.macros_out, render_macros(table, yaml_rel))):
+                       (args.macros_out, render_macros(table, yaml_rel)),
+                       (args.c_out, render_c_ref(table, yaml_rel))):
         rel = os.path.relpath(path, REPO)
         old = None
         if os.path.exists(path):

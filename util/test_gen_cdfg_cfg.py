@@ -8,13 +8,15 @@
     python3 util/test_gen_cdfg_cfg.py --emit-mutation NAME OUT.sv
 
 The tests cover: the committed table and its derived encodings; the generated
-package, provider bank, testbench reference package and assembler macros (current,
-one instance per CDFG on its own index, every provider file present); the validator
-(one negative case per rule); the reference package against eval_expr() in
-Verilator, at XLEN 32 and 64; the assembler round trip of every .insn template
-and of the legacy and the generated class-encoded (<mnemonic>_cls) macros that
-cvxif_macros.h provides; parameters packed at lsb != 0 (no committed entry has
-them) in the macros and the reference package, on a synthetic table; and the
+package, provider bank, testbench reference package, assembler macros and C
+reference header (current, one instance per CDFG on its own index, every provider
+file present); the validator (one negative case per rule); the reference package
+against eval_expr() in Verilator and the C header with the host compiler, at XLEN
+32 and 64, and the encodings of the header's cdfg_exec(); the assembler round trip
+of every .insn template and of the legacy and the generated class-encoded
+(<mnemonic>_cls) macros that cvxif_macros.h provides; parameters packed at
+lsb != 0 (no committed entry has them) in the macros, the reference package and
+the C header, on a synthetic table; and the
 latency expressions against the measured latency CSVs (CDFGs whose latency
 depends on an operand are checked against their own test's vectors instead).
 
@@ -298,6 +300,17 @@ def test_generated_file_is_current():
             f.write(bad)
         assert g.main(["--check", "--macros-out", stale]) == 1, "--check accepted stale macros"
         assert g.main(["--check", "--macros-out", os.path.join(d, "missing.h")]) == 1
+        cref = g.render_c_ref(g.validate(raw_table()))
+        assert cref == g.render_c_ref(g.validate(raw_table())), "rendering is not deterministic"
+        with open(g.DEFAULT_C_REF, encoding="utf-8") as f:
+            assert f.read() == cref, "cvxif_cdfg_ref.h is stale; run python3 util/gen_cdfg_cfg.py"
+        stale = os.path.join(d, "ref.h")
+        bad = cref.replace(f"#define CDFG_NB {n}", f"#define CDFG_NB {n + 1}")
+        assert bad != cref, "stale-C-header corruption did not apply"
+        with open(stale, "w", encoding="utf-8") as f:
+            f.write(bad)
+        assert g.main(["--check", "--c-out", stale]) == 1, "--check accepted a stale C header"
+        assert g.main(["--check", "--c-out", os.path.join(d, "missing.h")]) == 1
 
 
 def test_provider_bank():
@@ -825,6 +838,140 @@ def test_ref_pkg_matches_eval():
             f"{len(vecs) - n_table} for {len(SYNTHETIC)} synthetic expressions")
 
 
+def _host_cc():
+    for cand in (os.environ.get("CC"), shutil.which("cc"), shutil.which("gcc")):
+        if cand and shutil.which(cand):
+            return shutil.which(cand)
+    raise Skip("no host C compiler (cc)")
+
+
+def _c_ref_check(table, vecs):
+    """Compile the C reference header rendered from table (and SYNTHETIC through
+    c_expr) with the host compiler at CDFG_XLEN 32 and 64, evaluate every vector
+    of its XLEN, and return the MISMATCH lines (empty when all agree)."""
+    cc = _host_cc()
+    names = {"a": "a", "b": "b", "c": "c"}
+    syn = ["static inline cdfg_reg_t syn(unsigned k, cdfg_reg_t a, cdfg_reg_t b, cdfg_reg_t c) {",
+           "    (void)a; (void)b; (void)c;", "    switch (k) {"]
+    syn += [f"    case {k}: return {g.c_expr(e, names)};  /* {e} */" for k, e in enumerate(SYNTHETIC)]
+    syn += ["    default: return 0;", "    }", "}", ""]
+    driver = r"""#include <stdio.h>
+#include "cvxif_cdfg_ref.h"
+#include "syn.h"
+int main(int argc, char **argv) {
+    unsigned long long v[8], got;
+    long n = 0, nfail = 0;
+    FILE *f = fopen(argv[argc - 1], "r");
+    if (!f) return 2;
+    while (fscanf(f, "%llx %llx %llx %llx %llx %llx %llx %llx",
+                  &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7]) == 8) {
+        if (v[6] != CDFG_XLEN) continue;
+        n++;
+        switch (v[0]) {
+        case 0: got = cdfg_ref_result((unsigned)v[1], (cdfg_reg_t)v[2], (cdfg_reg_t)v[3],
+                                      (cdfg_reg_t)v[4], (unsigned)v[5]); break;
+        case 1: got = cdfg_ref_latency((unsigned)v[1], (cdfg_reg_t)v[2], (cdfg_reg_t)v[3],
+                                       (cdfg_reg_t)v[4], (unsigned)v[5]); break;
+        case 2: got = syn((unsigned)v[1], (cdfg_reg_t)v[2], (cdfg_reg_t)v[3], (cdfg_reg_t)v[4]);
+                break;
+        case 3: got = cdfg_param_val((unsigned)v[1], (unsigned)v[2]); break;
+        default: got = cdfg_nb_param_vals((unsigned)v[1]); break;
+        }
+        if (got != v[7] && ++nfail <= 10)
+            printf("C MISMATCH xlen %d kind %llu idx %llu a=%llx b=%llx c=%llx param=%llx: "
+                   "got %llx want %llx\n", CDFG_XLEN, v[0], v[1], v[2], v[3], v[4], v[5], got, v[7]);
+    }
+    printf("C REF CHECK %ld vectors, %ld mismatches\n", n, nfail);
+    return 0;
+}
+"""
+    bad, total = [], 0
+    with tempfile.TemporaryDirectory() as d:
+        with open(os.path.join(d, "cvxif_cdfg_ref.h"), "w", encoding="utf-8") as f:
+            f.write(g.render_c_ref(table))
+        with open(os.path.join(d, "syn.h"), "w", encoding="utf-8") as f:
+            f.write("\n".join(syn))
+        with open(os.path.join(d, "drv.c"), "w", encoding="utf-8") as f:
+            f.write(driver)
+        mem = os.path.join(d, "vectors.txt")
+        with open(mem, "w", encoding="utf-8") as f:
+            for v in vecs:
+                f.write(" ".join(f"{x & g.M64:x}" for x in v) + "\n")
+        for xlen in (32, 64):
+            exe = os.path.join(d, f"drv{xlen}")
+            build = subprocess.run([cc, "-std=c99", "-O1", "-Wall", "-Wextra", "-Werror",
+                                    f"-DCDFG_XLEN={xlen}", "-I", d, os.path.join(d, "drv.c"),
+                                    "-o", exe], capture_output=True, text=True)
+            assert build.returncode == 0, f"host build (XLEN {xlen}) failed:\n" + build.stderr[-3000:]
+            out = subprocess.run([exe, mem], capture_output=True, text=True).stdout
+            m = re.search(r"C REF CHECK (\d+) vectors, (\d+) mismatches", out)
+            assert m, f"the C reference check (XLEN {xlen}) did not finish:\n" + out[-2000:]
+            total += int(m.group(1))
+            bad += [l for l in out.splitlines() if "MISMATCH" in l]
+    assert total == len(vecs), (total, len(vecs))
+    return bad
+
+
+def _c_exec_check(table):
+    """cdfg_exec() of the C header rendered from table: every inline .insn line
+    (one per CDFG and legal parameter value) is in the header and assembles to
+    the class encoding with the parameter value in its field and the registers
+    in theirs; and the header compiles for RV32 and RV64 with the RISC-V
+    compiler, warnings as errors. Returns the number of encodings checked."""
+    text = g.render_c_ref(table)
+    gcc, _ = _toolchain()
+    lines, expect = [], []
+    for c in table["cdfgs"]:
+        read = [op["reg"] for op in c["operands"]]
+        regs = (["rd"] if c["writeback"] else []) + read
+        cases = list(_param_cases(c))
+        insns = g.c_exec_insns(c, table["class"])
+        assert len(insns) == len(cases), (c["name"], len(insns), len(cases))
+        for pvals, line in zip(cases, insns):
+            assert f'__asm__ volatile("{line}"' in text, line
+            for i, r in reversed(list(enumerate(regs))):   # %10 before %1
+                line = line.replace(f"%{i}", f"x{TEST_REGS[r]}")
+            lines.append(line)
+            expect.append((c, pvals))
+    for word, (c, pvals) in zip(assemble(lines), expect):
+        _check_word(c, word, pvals, "class", table)
+    with tempfile.TemporaryDirectory() as d:
+        with open(os.path.join(d, "cvxif_cdfg_ref.h"), "w", encoding="utf-8") as f:
+            f.write(text)
+        with open(os.path.join(d, "t.c"), "w", encoding="utf-8") as f:
+            f.write('#include "cvxif_cdfg_ref.h"\n'
+                    "cdfg_reg_t f(unsigned i, unsigned k, cdfg_reg_t a, cdfg_reg_t b, cdfg_reg_t c);\n"
+                    "cdfg_reg_t f(unsigned i, unsigned k, cdfg_reg_t a, cdfg_reg_t b, cdfg_reg_t c) {\n"
+                    "    return cdfg_exec(i, k, a, b, c) ^ cdfg_ref_result(i, a, b, c, k)\n"
+                    "         ^ cdfg_ref_latency(i, a, b, c, k);\n}\n")
+        for march, mabi in (("rv32imac_zicsr", "ilp32"), ("rv64imac_zicsr", "lp64")):
+            r = subprocess.run([gcc, "-std=c99", "-O0", "-Wall", "-Wextra", "-Werror", "-c",
+                                f"-march={march}", f"-mabi={mabi}", "-I", d,
+                                os.path.join(d, "t.c"), "-o", os.path.join(d, "t.o")],
+                               capture_output=True, text=True)
+            assert r.returncode == 0, f"{march}: the C header does not compile:\n" + r.stderr[-3000:]
+    return len(lines)
+
+
+def test_c_ref_matches_eval():
+    """The generated C reference header (cvxif_cdfg_ref.h) computes what eval_expr()
+    computes, at CDFG_XLEN 32 and 64 (host compiler): the vectors of
+    test_ref_pkg_matches_eval, SYNTHETIC included (through c_expr). Its
+    cdfg_exec() issues every CDFG with every legal parameter value in the class
+    encoding, and the header compiles for RV32 and RV64."""
+    table = g.validate(raw_table())
+    rng = random.Random(11)
+    vecs = _table_vectors(table, rng)
+    n_table = len(vecs)
+    vecs += _synthetic_vectors(rng)
+    bad = _c_ref_check(table, vecs)
+    assert not bad, "the C reference disagrees with eval_expr:\n" + "\n".join(bad)
+    n_exec = _c_exec_check(table)
+    return (f"{len(vecs)} vectors at XLEN 32 and 64: {n_table} for the table, "
+            f"{len(vecs) - n_table} for {len(SYNTHETIC)} synthetic expressions; "
+            f"{n_exec} cdfg_exec encodings")
+
+
 def _packed_table():
     """The committed table plus two CDFGs whose parameters sit above bit 0 of the
     parameter field: id 4, two operands, a 2-bit and a 3-bit parameter (lsb 0 and
@@ -846,10 +993,11 @@ def _packed_table():
 
 def test_packed_params():
     """Parameters packed above bit 0 of the parameter field, which no committed
-    CDFG has, on a synthetic table (_packed_table): the generated macros assemble
-    to the class encoding with every parameter in its bits, for every parameter
-    combination, and the generated reference package extracts each parameter as
-    eval_expr() does (Verilator, XLEN 32 and 64)."""
+    CDFG has, on a synthetic table (_packed_table): the generated macros and
+    cdfg_exec() of the C header assemble to the class encoding with every
+    parameter in its bits, for every parameter combination, and the generated
+    reference package (Verilator) and C header (host compiler) extract each
+    parameter as eval_expr() does, at XLEN 32 and 64."""
     table = _packed_table()
     packed = [c["name"] for c in table["cdfgs"] if any(p["lsb"] for p in c["params"])]
     assert packed == ["extra", "extra3"], packed
@@ -868,8 +1016,11 @@ def test_packed_params():
     vecs = _table_vectors(table, random.Random(13), n_draws=100)
     bad = _sv_ref_check(table, vecs, g.render_sv(table))
     assert not bad, "the reference package disagrees with eval_expr:\n" + "\n".join(bad)
-    return (f"{len(lines)} macro instructions, {len(vecs)} reference vectors, "
-            f"CDFGs {', '.join(packed)}")
+    bad = _c_ref_check(table, vecs)
+    assert not bad, "the C reference disagrees with eval_expr:\n" + "\n".join(bad)
+    n_exec = _c_exec_check(table)
+    return (f"{len(lines)} macro instructions, {n_exec} cdfg_exec encodings, "
+            f"{len(vecs)} reference vectors (SV and C), CDFGs {', '.join(packed)}")
 
 
 TESTS = [test_table_values, test_generated_file_is_current, test_provider_bank,
@@ -877,7 +1028,7 @@ TESTS = [test_table_values, test_generated_file_is_current, test_provider_bank,
          test_expressions, test_insn_templates_assemble, test_legacy_macros_assemble,
          test_class_macros_assemble, test_latency_matches_measured_csv,
          test_data_dependent_latency_matches_measured_csv, test_ref_pkg_matches_eval,
-         test_packed_params]
+         test_c_ref_matches_eval, test_packed_params]
 
 
 def main(argv):

@@ -83,6 +83,15 @@ testlist:
     iterations: 1
     asm_tests: <path_var>/custom/cv_xif/autoisa_direct_ci_varmul.c
 
+  # Every CDFG of config/cdfg/cdfg_table.yaml, every legal parameter value, with
+  # corner and bit-length-uniform operands, against the C reference generated
+  # from the table (cvxif_cdfg_ref.h; Phase-2 step 13b, decision 22). 32-bit only:
+  # on 64-bit FPU targets the class runs on the FPU.
+  - test: autoisa_direct_ci_table
+    <<: *common_test_config_lgcc
+    iterations: 1
+    asm_tests: <path_var>/custom/cv_xif/autoisa_direct_ci_table.c
+
   # Regression test of the rs3 gating fault (AUTOISA_DIRECT_CI_DESIGN.md §5),
   # fixed in Phase 2 step R: an instruction that reads rs3 waits for it, and the
   # ALU uses it, on cv32a65x (6 register ports) as on cv32a60x. 32-bit only: on
