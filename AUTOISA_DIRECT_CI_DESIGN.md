@@ -313,6 +313,16 @@ back to back and a mixed stream of 300 jobs.
   destination (R.4).
 - `core/cvxif_example/cvxif_issue_checker.sv` — simulation-only CV-X-IF issue checker bound
   to the coprocessor; empty unless `CVXIF_ISSUE_CHECK` is defined (Phase 2 step 12b, §5).
+- `verif/tests/custom/cv_xif/cvxif_cdfg_macros.h` — generated from the table: the class-encoded
+  `<mnemonic>_cls` macros and the ids no CDFG uses (`CDFG_FREE_IDS`, which
+  `cvxif_cdfg_class_illegal.S` expects to be rejected) (Phase 2 step 13a).
+- `verif/tests/custom/cv_xif/cvxif_cdfg_ref.h`, `autoisa_direct_ci_table.c` — the generated C
+  reference (`cdfg_ref_result()`, `cdfg_ref_latency()`, `cdfg_exec()` to issue any table entry
+  with any legal parameter value) and the full-core test that runs every table index and legal
+  parameter value against it, 408 jobs today (Phase 2 step 13b).
+- `verif/tb/cvxif_cdfg/cdfg_prov_binds.svh` — generated: a provider contract checker bound to
+  every provider module, included by the unit, contract and equivalence testbenches (Phase 2
+  step 13c).
 
 **Modified**
 - `core/cvxif_example/include/cvxif_instr_pkg.sv` — `DELAY`/`CDFG_DEMO` opcodes + entries (Phase 2 step 7c removed the two entries; the opcode values stay for the frozen Phase-1 engine and the testbenches).
@@ -320,10 +330,11 @@ back to back and a mixed stream of 300 jobs.
 - `core/cvxif_example/copro_alu.sv` — the MAC unit (Phase 1); since Phase 2 step R its rs3 guards test `NrRgprPorts >= 3`, and since step R.4 `ADD_RS3_R` writes its rd field instead of x10.
 - `core/cvxif_example/cvxif_example_coprocessor.sv` — engine instance, issue routing, result arbiter, commit/backpressure wiring; since Phase 2 step 6 also `cdfg_decode()` of the instruction for the engine, and since step 7b the CDFG issue path that answers CDFG instructions from the table; since step 7c a simulation-only check that `instr_decoder` and `cdfg_decode()` never both claim an instruction.
 - `core/include/issue_stage.sv`, `core/issue_read_operands.sv`, `core/include/build_config_pkg.sv` — rs3 forwarding fixes.
-- `core/Flist.cva6`, `core/Flist.cva6_gate` — added `include/cdfg_cfg_pkg.sv`, `cdfg_engine.sv`, `cdfg_prov_delay.sv`, `cdfg_prov_demo.sv`, `cdfg_prov_varmul.sv`, `cdfg_prov_bank.sv` and `cdfg_dispatch.sv`. `core/Flist.cva6` alone also lists `cvxif_issue_checker.sv` (step 12b).
+- `core/Flist.cva6`, `core/Flist.cva6_gate` — added `include/cdfg_cfg_pkg.sv`, `cdfg_engine.sv`, `cdfg_prov_delay.sv`, `cdfg_prov_demo.sv`, `cdfg_prov_varmul.sv`, `cdfg_prov_bank.sv` and `cdfg_dispatch.sv`. `core/Flist.cva6` alone also lists `cvxif_issue_checker.sv` (step 12b). Since Phase 2 step 13c the provider lines sit between `// BEGIN CDFG providers` and `// END CDFG providers` marker lines, and `util/gen_cdfg_cfg.py` writes them from the table (as it does in `verif/tb/cvxif_cdfg/Flist.cdfg`).
 - `verif/tests/custom/cv_xif/cvxif_macros.h` — `cus_delay` / `cus_cdfg_demo` macros; since
   Phase 2 step 7d also the class-encoded `cus_delay_cls` / `cus_cdfg_demo_cls`, and since
-  step 9c `cus_varmul_cls`.
+  step 9c `cus_varmul_cls`. Since step 13a the class-encoded macros are generated into
+  `cvxif_cdfg_macros.h`, which this file includes.
 - `verif/tests/testlist_cvxif.yaml` — testlist entries.
 
 ## 9. Build & run

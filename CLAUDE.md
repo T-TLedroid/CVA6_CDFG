@@ -89,21 +89,31 @@ make clean
 ### AutoISA Direct-CI (CV-X-IF CDFG engine)
 
 ```bash
-# The one regression command: engine unit TB (3,069 checks), 11 full-core tests on cv32a65x
+# The one regression command: engine unit TB (3,069 checks), 12 full-core tests on cv32a65x
 # with CSV reports, and the Phase-2 stages: provider contract self-test, CDFG
 # configuration checks, engine equivalence against the frozen Phase-1 engine, and the
 # timing check (every provider and the engine at most 0.9 of the core multiplier's
 # worst path; needs Yosys + Nangate45 in tools/). ~3 min, ~4 min when the core is rebuilt.
 bash verif/regress/run_autoisa_direct_ci_all.sh
 
-# CDFG table -> generated files. Edit config/cdfg/cdfg_table.yaml, never the generated
-# cdfg_cfg_pkg.sv, cdfg_prov_bank.sv or cdfg_ref_pkg.sv.
-python3 util/gen_cdfg_cfg.py            # rewrites core/cvxif_example/include/cdfg_cfg_pkg.sv,
-                                        # core/cvxif_example/cdfg_prov_bank.sv and the
-                                        # testbench reference verif/tb/cvxif_cdfg/cdfg_ref_pkg.sv
-python3 util/gen_cdfg_cfg.py --check    # all three up to date? (stage 4 also runs the 13
-                                        # generator tests: python3 util/test_gen_cdfg_cfg.py)
-python3 util/gen_cdfg_cfg.py --list     # ids, providers, .insn line per CDFG
+# CDFG table -> generated files. Edit config/cdfg/cdfg_table.yaml, never a generated file
+# ("GENERATED FILE -- DO NOT EDIT") or the lines between the "BEGIN CDFG providers" and
+# "END CDFG providers" markers of the three file lists.
+python3 util/gen_cdfg_cfg.py              # rewrites core/cvxif_example/include/cdfg_cfg_pkg.sv,
+                                          # core/cvxif_example/cdfg_prov_bank.sv, in
+                                          # verif/tb/cvxif_cdfg/ cdfg_ref_pkg.sv (reference) and
+                                          # cdfg_prov_binds.svh (checker binds), in
+                                          # verif/tests/custom/cv_xif/ cvxif_cdfg_macros.h
+                                          # (<mnemonic>_cls macros, free ids) and cvxif_cdfg_ref.h
+                                          # (C reference, cdfg_exec()), and the provider block of
+                                          # core/Flist.cva6, core/Flist.cva6_gate and
+                                          # verif/tb/cvxif_cdfg/Flist.cdfg
+python3 util/gen_cdfg_cfg.py --check      # all up to date? (stage 4 also runs the 15 generator
+                                          # tests: python3 util/test_gen_cdfg_cfg.py; they need
+                                          # the host C compiler cc)
+python3 util/gen_cdfg_cfg.py --list       # ids, providers, .insn line per CDFG
+python3 util/gen_cdfg_cfg.py --providers  # "idx name provider path" per CDFG: the contract and
+                                          # equivalence scripts compile the providers from it
 
 # Timing: every provider in the table, alone and inside the engine, against the core's
 # multiplier (Yosys + Nangate45, open-source; ~10 s), plus the coprocessor's issue path back
@@ -162,24 +172,30 @@ table index from `cdfg_decode()`, and `cdfg_dispatch.sv` starts the provider at 
 (instances generated into `cdfg_prov_bank.sv`). Since step 7c the coprocessor decodes CDFG
 instructions with `cdfg_decode()` alone and answers them from the table; `instr_decoder.sv`
 decodes only the ALU instructions. Since step 7d the class encoding runs through the real
-core too (`<mnemonic>_cls` macros in `cvxif_macros.h`, tests `cvxif_cdfg_class*.S`). Since
+core too (`<mnemonic>_cls` macros, generated since step 13a into `cvxif_cdfg_macros.h`, which
+`cvxif_macros.h` includes; tests `cvxif_cdfg_class*.S`). Since
 step 9 the table holds a third CDFG, `varmul` (id 3, `cus_varmul_cls`, `cdfg_prov_varmul.sv`):
 rd = rs1 * rs2 in max(1, bitlen(rs2)) cycles, the first latency that depends on operand data
 (table expression `bitlen(b) if b != 0 else 1`). `cdfg_engine.sv`, `cdfg_dispatch.sv` and
 `cvxif_example_coprocessor.sv` did not change; the RTL change is the provider plus the two
-generated files. File lists, scripts and tests still need hand edits per CDFG; the list is in
-the Phase-2 plan below the §4 table.
+generated files. Since step 13 the generator also writes the test macros, a C reference, the
+checker binds and the provider lines of the file lists, and the scripts take the providers from
+`--providers`; what a new CDFG still needs by hand (its golden values in `test_table_values`, a
+directed test and its CSV) is listed in the Phase-2 plan below the §4 table.
 Its tests are `cvxif_cdfg_varmul.S` (latency of every job checked against the table) and
 `autoisa_direct_ci_varmul.c`. Since step 11 the engine unit testbench (`cdfg_tb.sv`) runs the
 protocol matrix (kill queued / running / done cycle / buffered, backpressure 1/2/4/8,
 queue-full, commit gate, randomized), every ordered pair back to back and a mixed stream for
 every table index, with result and latency from `cdfg_ref_pkg.sv`, which the generator makes
 from the table's `reference` and `latency` (latency is computed modulo 2^XLEN and must be
-1..65535 cycles, decision 19). A new CDFG needs no unit-testbench change except the checker
-`bind`. Its sections 1-17 (664 checks, printed as a subtotal) stay unchanged (decision 20).
+1..65535 cycles, decision 19). A new CDFG needs no unit-testbench change: since step 13c the
+checker `bind`s come from the generated `cdfg_prov_binds.svh`. Its sections 1-17 (664 checks,
+printed as a subtotal) stay unchanged (decision 20).
 Since step 12a the provider contract self-test's dispatch run does the same through the
 dispatcher (every table index, model from `cdfg_ref_pkg`), plus one `+IDX=n` run per table
-entry; there too a new CDFG needs only its checker `bind` (and its file in the script's list).
+entry; there too a new CDFG needs nothing. Since step 13b the full-core test
+`autoisa_direct_ci_table.c` runs every table index and legal parameter value through the core
+(408 jobs today) against the generated C reference `cvxif_cdfg_ref.h`.
 Documents:
 
 - `AUTOISA_DIRECT_CI_TUTORIAL.md` (spec), `AUTOISA_DIRECT_CI_DESIGN.md`, `AUTOISA_DIRECT_CI_RESULTS.md` — Phase 1

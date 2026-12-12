@@ -130,11 +130,17 @@ What the refactor changed and what it preserved:
    (`cdfg_engine_equiv_tb.sv`) both instantiate it on the engine-provider boundary through
    hierarchical references (`dut.prov_start`, ...), so an engine that breaks the contract
    fails as a `CONTRACT VIOLATION` instead of a hang or a silent difference. They also
-   `bind` one to every provider module (`cdfg_prov_delay`, `cdfg_prov_demo`,
-   `cdfg_prov_varmul`), and so does the contract testbench. The dispatcher in front of the providers can break a provider's
-   contract without anything showing at the engine boundary, for example by acking a
-   provider that is idle; the equivalence mutations `ack_bcast_delay` / `ack_bcast_demo` /
-   `ack_bcast_varmul` prove that the bound checker of that provider catches it.
+   `bind` one to every provider module of the CDFG table, and so does the contract
+   testbench. Since Phase 2 step 13c the three testbenches get these binds by including
+   `verif/tb/cvxif_cdfg/cdfg_prov_binds.svh`, which `util/gen_cdfg_cfg.py` generates from
+   the table (one bind per provider module, `NAME("<module>")`). Verilator 5.008 does not
+   look for an include next to the including file, so their builds pass the folder
+   (`+incdir+` in `Flist.cdfg`, `-I` in the contract and equivalence scripts). The
+   dispatcher in front of the providers can break a provider's contract without anything
+   showing at the engine boundary, for example by acking a provider that is idle; the
+   equivalence mutations `ack_bcast_<provider>` (one per table entry, made from
+   `gen_cdfg_cfg.py --providers`: `ack_bcast_delay`, `ack_bcast_demo`, `ack_bcast_varmul`
+   today) prove that the bound checker of that provider catches it.
 2. Drive it with a protocol-legal engine model. `cdfg_provider_contract_tb.sv` does this
    for every provider in one build (`+DUT=ref`, `+DUT=delay`, `+DUT=demo`, `+DUT=varmul`,
    `+DUT=dispatch`): random start / late ack /
@@ -148,8 +154,9 @@ What the refactor changed and what it preserved:
      restricts it to index n, and the script runs one `+IDX` run per table entry (it reads
      the count with `+NB_CDFG`). Each index must show acks, late acks, aborts while done is
      held and, if any of its jobs ran 2 or more cycles, aborts while running; its latencies
-     are reported. So a new provider in the table is covered with no testbench change
-     except its checker `bind` (item 1) and its file in the script's list. A standalone
+     are reported. So a new provider in the table is covered with no testbench or script
+     change: its checker `bind` is generated (item 1), and the script compiles the provider
+     files that `gen_cdfg_cfg.py --providers` lists (since step 13c). A standalone
      `+DUT=<name>` run (an instance, an entry in the output mux and a model in
      `model_latency()` / `model_result()` / `model_status()`) is optional.
    - In a standalone run, a provider whose latency depends on its operands may need them
@@ -190,5 +197,7 @@ What the refactor changed and what it preserved:
 5. On `abort_i` or `ack_i`: idle next cycle, clear `done_o`.
 6. Run the checker under a legal random driver, with a scoreboard on result and latency:
    with the provider in the CDFG table, the contract self-test's dispatch and `+IDX` runs
-   do this from the generated reference (§6, item 2); add the provider's checker `bind`
-   and its file to `autoisa_direct_ci_provider_contract.sh`.
+   do this from the generated reference (§6, item 2). Since Phase 2 step 13c nothing needs
+   adding by hand: run `python3 util/gen_cdfg_cfg.py`, which writes the provider's checker
+   `bind` (`cdfg_prov_binds.svh`) and its line in the file lists, and the contract and
+   equivalence scripts take its file from `gen_cdfg_cfg.py --providers`.

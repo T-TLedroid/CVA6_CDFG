@@ -149,8 +149,14 @@ Headline variant `booth_ks`:
 | cdfg_prov_delay | 39 | 335 | 0.31 | `cnt_q` → `cnt_q` | 0.18 | 0.16 | `ack_i` → `a_q` |
 | cdfg_prov_demo | 205 | 4889 | 1.32 | `b_q` → `mul_q` | 0.78 | 0.19 | `ack_i` → `a_q` |
 | cdfg_prov_varmul | 97 | 1170 | 0.77 | `b_q` → `acc_q` | 0.45 | 0.08 | `start_i` → `busy_q` |
-| cdfg_engine | 630 | 8939 | 1.30 | `demo.b_q` → `demo.mul_q` | 0.76 | 0.48 | `commit_id_i` → `varmul.a_q` |
+| cdfg_engine | 630 | 8939 | 1.30 | `cdfg_demo.b_q` → `cdfg_demo.mul_q` | 0.76 | 0.48 | `commit_id_i` → `varmul.a_q` |
 | core_multiplier | 108 | 7976 | 1.70 | `mult_valid_i` → `mult_result_q` | 1.00 | – | |
+
+Path names are shortened for display; the CSV files keep the full flattened names. Inside the
+engine, a register of a provider reads `<CDFG name>.<register>` (the provider bank names each
+instance `i_<CDFG name>`, so `cdfg_demo.b_q` is in `cdfg_prov_demo`), and a register of the
+engine itself `engine.<register>`. One prefix rule in `cdfg_timing.py` does this for any table;
+until Phase 2 step 13c each provider had its own entry, and `cdfg_demo.` read `demo.`.
 
 The same comparison in all three variants:
 
