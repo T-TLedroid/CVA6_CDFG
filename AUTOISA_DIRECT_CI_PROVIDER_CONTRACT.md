@@ -189,7 +189,9 @@ What the refactor changed and what it preserved:
 
 ## 7. Writing a new provider — checklist
 
-1. Copy `cdfg_prov_ref.sv`; keep the port list and parameter names.
+1. Copy `core/cvxif_example/cdfg_prov_delay.sv`, the simplest provider in the core (the
+   testbench's `cdfg_prov_ref.sv` has the same ports); keep the port list and parameter
+   names. Adding it to the CDFG table, step by step: `AUTOISA_DIRECT_CI_ADDING_A_CDFG.md`.
 2. Latch `operands_i`/`params_i` in the `start_i` cycle only.
 3. Drive `idle_o`, `done_o`, `result_o`, `status_o` from registers (no path from
    `start_i`/`abort_i`/`ack_i` to `done_o`).

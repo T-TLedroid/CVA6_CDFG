@@ -40,6 +40,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gen_cdfg_cfg as g  # noqa: E402
@@ -63,10 +64,44 @@ def by_name(raw, name):
 # --------------------------------------------------------------------------
 # Negative cases: (description, mutation of the raw document, expected error text)
 # --------------------------------------------------------------------------
+# The committed entries the tests below name; _make_room never drops them.
+NAMED = ("delay", "cdfg_demo", "varmul")
+
+
+def _free(raw):
+    """Class ids that no entry of the raw document uses and that are not reserved."""
+    f = raw["class"]["id_field"]
+    used = {c["id"] for c in raw["cdfgs"]} | set(raw["class"].get("reserved_ids", []))
+    return [i for i in range(1 << (f["msb"] - f["lsb"] + 1)) if i not in used]
+
+
+def _make_room(raw, n):
+    """The n lowest free class ids of the raw document. A table with fewer free
+    ids first loses entries from its end (never one of NAMED), so the synthetic
+    CDFGs of these tests fit any legal table, up to 7 CDFGs."""
+    while len(_free(raw)) < n:
+        raw["cdfgs"].remove(next(c for c in reversed(raw["cdfgs"]) if c["name"] not in NAMED))
+    return _free(raw)[:n]
+
+
+def _full_raw():
+    """The committed table with every free id taken by a 1-operand CDFG
+    (fill<id>): the largest table the class allows."""
+    raw = raw_table()
+    for i in _free(raw):
+        raw["cdfgs"].append({"id": i, "name": f"fill{i}", "mnemonic": f"cus_fill{i}",
+                             "provider": f"cdfg_prov_fill{i}",
+                             "operands": [{"reg": "rs1", "name": "a"}], "params": [],
+                             "result": {"writeback": True, "status_width": 0},
+                             "reference": "a", "latency": "1"})
+    return raw
+
+
 def _extra(raw, **changes):
-    """Append a valid 2-operand CDFG (id 4, free in the committed table), then
+    """Append a valid 2-operand CDFG on the lowest free id (_make_room), then
     apply changes to it."""
-    c = {"id": 4, "name": "extra", "mnemonic": "cus_extra", "provider": "cdfg_prov_extra",
+    c = {"id": _make_room(raw, 1)[0], "name": "extra", "mnemonic": "cus_extra",
+         "provider": "cdfg_prov_extra",
          "operands": [{"reg": "rs1", "name": "a"}, {"reg": "rs2", "name": "b"}],
          "params": [], "result": {"writeback": True, "status_width": 0},
          "reference": "a + b", "latency": "2"}
@@ -408,7 +443,8 @@ def test_provider_bank():
     shared = t2["cdfgs"][0]["provider"]
     assert [c["provider"] for c in t2["cdfgs"]].count(shared) == 2
     assert g.render_bank(t2).count(f"  {shared} #(") == 2
-    assert bind_re.findall(g.render_binds(t2)) == [(p, p) for p in g.unique_providers(t)]
+    assert bind_re.findall(g.render_binds(t2)) == \
+        [(p, p) for p in dict.fromkeys(c["provider"] for c in t2["cdfgs"])]
     block = g.update_flist(f"# {g.FLIST_BEGIN}\n# {g.FLIST_END}\n", "#", "", t2, "test")
     assert block.count(f"{shared}.sv\n") == 1, block
     return f"{len(insts)} provider instances, {len(binds)} checker binds, --providers"
@@ -452,16 +488,24 @@ def test_provider_files():
 
 
 def test_negative_cases():
-    for desc, mutate, want in NEGATIVE:
-        raw = raw_table()
-        mutate(raw)
-        try:
-            g.validate(raw)
-        except g.CfgError as exc:
-            assert want in str(exc), f"{desc}: expected {want!r} in error, got: {exc}"
-        else:
-            raise AssertionError(f"{desc}: the validator accepted it")
-    return f"{len(NEGATIVE)} invalid tables rejected"
+    """Every invalid table is rejected, built from the committed table and from a
+    full one (_full_raw, no free id left), so the cases that add a CDFG (_extra)
+    do not depend on the ids the table uses."""
+    full = g.validate(_full_raw())
+    assert not g.free_ids(full), g.free_ids(full)
+    for base in (raw_table, _full_raw):
+        for desc, mutate, want in NEGATIVE:
+            raw = base()
+            mutate(raw)
+            try:
+                g.validate(raw)
+            except g.CfgError as exc:
+                assert want in str(exc), \
+                    f"{desc} ({base.__name__}): expected {want!r} in error, got: {exc}"
+            else:
+                raise AssertionError(f"{desc} ({base.__name__}): the validator accepted it")
+    return (f"{len(NEGATIVE)} invalid tables rejected, built from the committed table "
+            f"and from a full one ({len(full['cdfgs'])} CDFGs)")
 
 
 def test_mutations_are_valid_and_distinct():
@@ -1101,17 +1145,22 @@ def test_c_ref_matches_eval():
             f"{n_exec} cdfg_exec encodings")
 
 
-def _packed_table():
-    """The committed table plus two CDFGs whose parameters sit above bit 0 of the
-    parameter field: id 4, two operands, a 2-bit and a 3-bit parameter (lsb 0 and
-    2; the 3-bit one with a sparse value list); id 5, three operands, two 1-bit
-    parameters in funct2 (lsb 0 and 1)."""
-    raw = raw_table()
+SYNTHETIC_PACKED = ("extra", "extra3")   # the CDFGs _packed_table adds
+
+
+def _packed_table(raw=None):
+    """A table (the committed one by default) plus two CDFGs whose parameters sit
+    above bit 0 of the parameter field, on its two lowest free ids (_make_room):
+    extra, two operands, a 2-bit and a 3-bit parameter (lsb 0 and 2; the 3-bit
+    one with a sparse value list); extra3, three operands, two 1-bit parameters
+    in funct2 (lsb 0 and 1)."""
+    raw = raw_table() if raw is None else raw
+    id3 = _make_room(raw, 2)[1]
     _extra(raw, params=[{"name": "sh", "width": 2},
                         {"name": "md", "width": 3, "values": [0, 1, 5, 7]}],
            reference="(a << sh) ^ (b + md)", latency="1 + md + (sh << 1)")
     raw["cdfgs"].append(
-        {"id": 5, "name": "extra3", "mnemonic": "cus_extra3", "provider": "cdfg_prov_extra3",
+        {"id": id3, "name": "extra3", "mnemonic": "cus_extra3", "provider": "cdfg_prov_extra3",
          "operands": [{"reg": "rs1", "name": "a"}, {"reg": "rs2", "name": "b"},
                       {"reg": "rs3", "name": "c"}],
          "params": [{"name": "u", "width": 1}, {"name": "v", "width": 1}],
@@ -1131,9 +1180,10 @@ def _rejects(fn, *args, want=None):
 
 
 def _packed_latency_csvs(table, d):
-    """The latency checks on CDFGs with two parameters, which no committed CSV has:
-    synthetic measurements written into d. Returns (rows, points, data-dependent jobs)."""
-    two = [c for c in table["cdfgs"] if len(c["params"]) >= 2]
+    """The latency checks on the synthetic CDFGs with two parameters (extra,
+    extra3; whatever the committed table holds): synthetic measurements written
+    into d. Returns (rows, points, data-dependent jobs)."""
+    two = [c for c in table["cdfgs"] if c["name"] in SYNTHETIC_PACKED]
     assert [c["name"] for c in two] == ["extra", "extra3"], [c["name"] for c in two]
     sub = {"class": table["class"], "cdfgs": two}
     head = "op,lat,engine_lat,queue_wait,end_to_end,n,cdfg_id,job_seq\n"
@@ -1153,15 +1203,16 @@ def _packed_latency_csvs(table, d):
     n_rows, points = _check_latency_csvs(sub, [write("good.csv", rows)])
     assert (n_rows, points) == (20, 18), (n_rows, points)   # extra: 4 x 4; extra3: 4 rows, v alone
     ex = next(c for c in two if c["name"] == "extra")
+    xid = ex["id"]
     sh1md5 = 1 + (5 << 2)
     _rejects(_check_latency_csvs, sub,
              [write("drop.csv", [r for r in rows if r[:2] != ("EXTRA", sh1md5)])],
              want="no measurement for (sh, md) = [(1, 5)]")
     _rejects(_check_latency_csvs, sub, [write("lat.csv", [
         (op, f, lat + ((op, f) == ("EXTRA", sh1md5)), cid) for op, f, lat, cid in rows])])
-    _rejects(_check_latency_csvs, sub, [write("illegal.csv", rows + [("EXTRA", 2 << 2, 3, 4)])],
+    _rejects(_check_latency_csvs, sub, [write("illegal.csv", rows + [("EXTRA", 2 << 2, 3, xid)])],
              want="extra.md = 2 is not a legal value")
-    _rejects(_check_latency_csvs, sub, [write("stray.csv", rows + [("EXTRA", 1 << 5, 1, 4)])],
+    _rejects(_check_latency_csvs, sub, [write("stray.csv", rows + [("EXTRA", 1 << 5, 1, xid)])],
              want="has bits outside extra's parameters")
     # Read as one value (the check before step 14.0), the field gives other latencies.
     assert any(g.eval_latency(ex, {p["name"]: f for p in ex["params"]}, 32) != lat
@@ -1184,8 +1235,8 @@ def _packed_latency_csvs(table, d):
             field = pvals["s"] | (pvals["k"] << 1)
             vec.append(f"    VEC_DD {q}, {a:#x}, {b:#x}, {g.eval_expr(c['reference'], env, xlen=32):#x}")
             lat = int(g.eval_latency(c, env, 32))
-            ev += [f"ACCEPT,{cyc},0,{q % 8},11,DDP,{field},,4,{q}",
-                   f"DONE,{cyc + lat},0,{q % 8},,,,{lat},4,{q}"]
+            ev += [f"ACCEPT,{cyc},0,{q % 8},11,DDP,{field},,{c['id']},{q}",
+                   f"DONE,{cyc + lat},0,{q % 8},,,,{lat},{c['id']},{q}"]
             q, cyc = q + 1, cyc + 100
     with open(src, "w", encoding="utf-8") as f:
         f.write("\n".join(vec) + "\n")
@@ -1194,7 +1245,8 @@ def _packed_latency_csvs(table, d):
     lats = _check_data_dependent(c, src, events)
     assert len(lats) == 24 and len(set(lats)) > 4, lats
     # Job 3 (s = 0, k = 2, field 4) recorded with k = 3: its measured latency is wrong.
-    bad = [e.replace(",DDP,4,,4,3", ",DDP,6,,4,3") if e.endswith(",DDP,4,,4,3") else e for e in ev]
+    k3 = (f",DDP,4,,{c['id']},3", f",DDP,6,,{c['id']},3")
+    bad = [e.replace(*k3) if e.endswith(k3[0]) else e for e in ev]
     assert sum(a != b for a, b in zip(ev, bad)) == 1, "the k corruption did not apply"
     with open(events, "w", encoding="utf-8") as f:
         f.write("\n".join(bad) + "\n")
@@ -1203,8 +1255,9 @@ def _packed_latency_csvs(table, d):
 
 
 def test_packed_params():
-    """Parameters packed above bit 0 of the parameter field, which no committed
-    CDFG has, on a synthetic table (_packed_table): the generated macros and
+    """Parameters packed above bit 0 of the parameter field, on a synthetic table
+    (_packed_table; its two added CDFGs, whatever the committed table holds; also
+    built from a full table, where they replace committed entries): the generated macros and
     cdfg_exec() of the C header assemble to the class encoding with every
     parameter in its bits, for every parameter combination, and the generated
     reference package (Verilator) and C header (host compiler) extract each
@@ -1212,8 +1265,12 @@ def test_packed_params():
     measured CSVs read two parameters from the lat column (_packed_latency_csvs),
     with and without a data-dependent latency."""
     table = _packed_table()
-    packed = [c["name"] for c in table["cdfgs"] if any(p["lsb"] for p in c["params"])]
-    assert packed == ["extra", "extra3"], packed
+    packed = [c["name"] for c in table["cdfgs"]
+              if c["name"] in SYNTHETIC_PACKED and any(p["lsb"] for p in c["params"])]
+    assert packed == list(SYNTHETIC_PACKED), packed
+    full = _packed_table(_full_raw())
+    assert len(full["cdfgs"]) == len(_full_raw()["cdfgs"]) and not g.free_ids(full)
+    assert [c["name"] for c in full["cdfgs"]][-2:] == list(SYNTHETIC_PACKED)
     lines, expect = [], []
     for c in table["cdfgs"]:
         for pvals in _param_cases(c):
@@ -1234,6 +1291,8 @@ def test_packed_params():
     n_exec = _c_exec_check(table)
     with tempfile.TemporaryDirectory() as d:
         n_rows, points, n_dd = _packed_latency_csvs(table, d)
+    with tempfile.TemporaryDirectory() as d:
+        assert _packed_latency_csvs(full, d) == (n_rows, points, n_dd)
     return (f"{len(lines)} macro instructions, {n_exec} cdfg_exec encodings, "
             f"{len(vecs)} reference vectors (SV and C), CDFGs {', '.join(packed)}; "
             f"latency checks: {n_rows} CSV rows ({points} points), {n_dd} data-dependent jobs")
@@ -1273,6 +1332,11 @@ def main(argv):
         except AssertionError as exc:
             failed += 1
             print(f"  FAIL  {test.__name__}: {exc}")
+        except Exception as exc:  # noqa: BLE001 -- a crash fails this test only
+            failed += 1
+            where = traceback.extract_tb(exc.__traceback__)[-1]
+            print(f"  FAIL  {test.__name__}: {type(exc).__name__}: {exc} "
+                  f"(at {os.path.basename(where.filename)}:{where.lineno})")
     if skipped and require:
         failed += skipped
         print("  skipped tests count as failures with --require-toolchain")

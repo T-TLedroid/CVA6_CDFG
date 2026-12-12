@@ -14,10 +14,10 @@
 # 7d; plan §7.1, decision 7). The coprocessor does not accept them, so the core
 # raises an illegal-instruction exception.
 #
-#   cases 1-4  every class id the table does not configure, numbered from 1:
-#              CDFG_FREE_IDS, generated with the macros (cvxif_cdfg_macros.h);
-#              today ids 4-7 (the table configures ids 1-3; id 0 is reserved).
-#              A new CDFG takes its id out of this list.
+#   cases 1-N  every class id the table does not configure, numbered from 1:
+#              the N = CDFG_NB_FREE_IDS ids of CDFG_FREE_IDS, generated with the
+#              macros (cvxif_cdfg_macros.h, which lists today's). A new CDFG
+#              takes its id out of the list and needs no edit here.
 #   case 5     cus_varmul's id (3) with parameter bit 25 set; varmul declares no
 #              parameters, so all of instr[31:25] must be 0. Bit 25 is the bit
 #              the other CDFGs use for lat_sel.
@@ -27,6 +27,8 @@
 #              rs3 is x0, so the expected value does not depend on whether the
 #              ALU reads rs3 (before Phase-2 step R it did not on cv32a65x,
 #              whose 6 register ports failed its NrRgprPorts == 3 guard)
+#   case 8     every rejected case trapped exactly once: CDFG_NB_FREE_IDS + 2
+#              traps (cases 1-N, 5 and 6)
 #
 # Per rejected case: rd holds a marker and rs1 a different value; the
 # instruction must trap exactly once, at its own address, with mcause 2
@@ -89,7 +91,7 @@ handle_trap:
   .globl main
 main:
 
-    # --- Cases 1-4: ids the table does not configure (CDFG_FREE_IDS) ---
+    # --- Cases 1-N: ids the table does not configure (CDFG_FREE_IDS) ---
 #if CDFG_NB_FREE_IDS > 0
     .set free_case, 0
     .irp id, CDFG_FREE_IDS
@@ -119,11 +121,11 @@ main:
     lw   t1, 0(t0)
     bne  t1, s1, fail               # no trap
 
-    # --- every rejected case trapped once ---
+    # --- Case 8: every rejected case trapped once (cases 1-N, 5 and 6) ---
     li   s11, 8
     la   t0, trap_count
     lw   t1, 0(t0)
-    li   t2, 6
+    li   t2, CDFG_NB_FREE_IDS + 2
     bne  t1, t2, fail
 
 pass:

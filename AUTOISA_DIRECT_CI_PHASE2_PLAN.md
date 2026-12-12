@@ -27,7 +27,7 @@
 | 11 Unit-testbench protocol matrix for every CDFG | **Done** (2026-12-11) | §4.6 (sub-steps 11a-11e); decisions 18-20 in §7, decision 19 amended in 11b (latency modulo 2^XLEN, at most 65535 cycles). The generator also writes the testbench reference `verif/tb/cvxif_cdfg/cdfg_ref_pkg.sv` (13 generator tests, the new one compares it with Python on 34,464 vectors in Verilator). `cdfg_tb.sv` runs, for every table index, the full matrix (functional, kill queued / running / done cycle / buffered, backpressure 1/2/4/8, queue-full, commit gate, randomized), every ordered pair back to back, and a 300-job mixed stream: 3,069 checks (664 in sections 1-17, unchanged). A new CDFG needs no unit-testbench change except the checker `bind`. No hardware change; `results/` unchanged. Evidence below |
 | 12 Contract checks for every index; CV-X-IF issue checker | **Done** (2026-12-11) | §4.6 (sub-steps 12a-12c); decision 21 in §7. The contract self-test's dispatch run draws every table index, with result and latency from `cdfg_ref_pkg`, plus one `+IDX` run per table entry: 8 PASS lines, the four other statistics lines unchanged. A simulation-only checker, `core/cvxif_example/cvxif_issue_checker.sv` (`CVXIF_ISSUE_CHECK`, set by the one command and the differential), stops a test whose coprocessor accepts an instruction before the registers it reads are valid; it closes the step-R gap (the `instr_decoder.sv` guard break now fails two of the one command's tests). Differential: 31/31, traces and events identical to step 10. Evidence below |
 | 13 Generator v1 | **Done** (2026-12-11) | §4.7 (sub-steps 13.0-13d); decisions 22-23 in §7. The generator also writes the class-encoded test macros and the free ids, a C reference with `cdfg_exec()`, the testbenches' checker binds, and the provider lines of the three file lists (between markers); the contract and equivalence scripts take the providers from `--providers`; the timing report names providers by one rule. A new full-core test, `autoisa_direct_ci_table.c`, runs every table index and legal parameter value through the core (408 jobs; 12 full-core tests). 15 generator tests. Everything that existed is unchanged: cycles and `ACCEPT` counts, CSVs, unit, contract and equivalence output, timing figures; differential 31/31. Evidence below |
-| 14-15 | 14.0, 14a **Done** (2026-12-11); 14b-14d and 15 planned | §4.7 (sub-steps 14.0, 14a-14d, 15); decision 24 in §7. 14.0 made the two latency tests read every parameter from its bits of the trace's parameter field, so a CDFG may have several (test-only; evidence below). 14a wrote [`AUTOISA_DIRECT_CI_ADDING_A_CDFG.md`](./AUTOISA_DIRECT_CI_ADDING_A_CDFG.md); 14b validates it with a throw-away entry; 15 writes the results document |
+| 14-15 | 14.0, 14a, 14b **Done**; 14c fixes committed, its re-walk pending (2026-12-11); 14d and 15 planned | §4.7 (sub-steps 14.0, 14a-14d, 15); decisions 24-25 in §7. 14.0 made the two latency tests read every parameter from its bits of the trace's parameter field, so a CDFG may have several (test-only; evidence below). 14a wrote [`AUTOISA_DIRECT_CI_ADDING_A_CDFG.md`](./AUTOISA_DIRECT_CI_ADDING_A_CDFG.md). 14b's walk by a fresh agent went green only after three fixes the document did not prescribe, so it did not validate the document; 14c fixed them and the document (§4.7). 15 writes the results document |
 
 **Evidence for step 3** (the refactor is required to change nothing observable):
 - Unit testbench, unmodified: 332 checks pass and its complete output, including all 1,169 event-trace lines, is byte-identical to the Phase-1 engine's.
@@ -2053,8 +2053,56 @@ bind include); the timing README (the short names).
   through the core). Diff, log and defects into `tools/step14_walk/`; then back to
   `phase2-step-a-cleanup`, the branch deleted, and the next one command checked to have
   rebuilt (3 CDFGs, 12 tests).
+  *Done (2026-12-11), by a fresh agent (the user's choice; it had only the document, the
+  `addsh` specification and the rules), in about 43 minutes. Not green as the document stood:
+  four step-6 runs, the first three stopped at stage 2, 4 and 6 by three fixes the document
+  did not prescribe; the fourth run and the step-7 rerun were green and identical. In every
+  stage the new index appeared as the document said (unit 3,069 -> 3,899 checks with sections
+  1-17 still 664; `idx 3 ADDSH`; `ack_bcast_addsh`; 15 timing pairs; free ids 5-7;
+  `autoisa_direct_ci_table` 408 -> 792 jobs); the other ten tests kept their cycles and no
+  existing CSV changed. 14 defects (4 major, 10 minor), in `tools/step14_walk/defects.md`;
+  three are bugs outside the document:*
+  - *`cvxif_cdfg_class_illegal.S` still expected 6 traps (`li t2, 6`): 13a generated its list
+    of free ids but not the count, so any new CDFG failed it (tohost 8).*
+  - *`util/test_gen_cdfg_cfg.py` put its synthetic CDFGs on ids 4 and 5, and 14.0's checks
+    assumed no committed CDFG has two parameters; the runner died on the first exception.*
+  - *The timing check's sanity rule (slowest register group at least 0.85 of the
+    whole-design delay) rejected a provider within budget whose deepest logic went only to
+    `result_o` (778 / 937 ps = 0.83), with a message blaming an ABC run that had reported a
+    delay. The agent registered the result to pass.*
+
+  *Back on `phase2-step-a-cleanup` the branch was deleted (its commit kept as a patch in
+  `tools/step14_walk/`) and the one command rebuilt to 3 CDFGs and 12 tests, green, every
+  cycle count as before the walk (`cvxif_cdfg_class_illegal` 2,316, which a core still
+  holding `addsh` would fail). The output folder is never cleaned, so the walk's
+  `cvxif_cdfg_addsh` log was still listed by the document's cycles loop (defect 15).*
 - **14c** The defects fixed on `phase2-step-a-cleanup` (document, generator, scripts), each
   gated by the one command; the changed steps walked again if the fixes are substantial.
+  *Fixes committed (2026-12-11):*
+  - *`cvxif_cdfg_class_illegal.S`: case 8 expects `CDFG_NB_FREE_IDS + 2` traps; its header
+    no longer names today's ids, so a new CDFG needs no edit there (code bytes unchanged).*
+  - *`util/test_gen_cdfg_cfg.py`: the synthetic CDFGs take the lowest free ids
+    (`_make_room`, which drops entries from the table's end, never `delay`, `cdfg_demo` or
+    `varmul`, when fewer are free) and are selected by name; the negative cases also run on a
+    full table (`_full_raw`, 7 CDFGs) and `test_packed_params` also builds its table from
+    one; the synthetic CSV rows use the CDFGs' own ids; an exception fails only its test.
+    Checked with the committed table plus `addsh` and with a full 7-entry table.*
+  - *`pd/cdfg_timing/cdfg_timing.py`: decision 25. Same numbers, outputs and 12 pairs as
+    before; a group whose ABC run reports nothing (a script without `stime -p` for `varmul`'s
+    `b_q`, not its slowest group) is now "cannot be judged" where the 0.85 rule passed it,
+    and the walk's register-to-output `addsh` passes at 0.114.*
+  - *The document: the `find -newer` cycles loop and `tools/cdfg_add/` (defects 15-16); the
+    test frame with parameter arguments; `TESTS` appended; the stage table corrected
+    (`(N CDFGs)` lines, `idx` is the table index, `ack_bcast_<short>`, the `[cdfg_report]`
+    lines, the engine and issue-path lines of stage 6); step 7 reordered (descriptions, then
+    the rerun with the new CSVs copied and compared, then the file list, without
+    `cvxif_cdfg_class_illegal.S`); the actual counts of CLAUDE.md and how to count the table
+    test's jobs; an optional 10-second timing run after the generator; three troubleshooting
+    rows. The provider contract's checklist names the same template, `cdfg_prov_delay.sv`;
+    the timing README states the new rule and that a provider's output paths are judged in
+    `cdfg_engine`.*
+  - *Re-walk: a fresh agent, from the 14c commit, the same `addsh`; it must be green at its
+    first step-6 run.*
 - **14d** Documents: §0 row 14 with evidence, the §9 box, pointers from the Phase-1 documents
   and CLAUDE.md.
 
@@ -2176,6 +2224,7 @@ The existing demo is a fixed 3-stage mul/add/xor graph. The new CDFG should diff
 | 22 | Randomized full-core coverage of a new CDFG (decided 2026-12-11, step 13b) | **One table-driven C test, `autoisa_direct_ci_table.c`, against a C reference generated from the table** | Every table index and every legal parameter value through the core, results against `cvxif_cdfg_ref.h` (the `reference` expressions in C, modulo 2^XLEN as decision 19 requires, cross-checked with `eval_expr` at XLEN 32 and 64 with the host compiler). The one command goes from 11 to 12 full-core tests; the test writes no CSV; it is Phase-2-only in the differential and runs on 32-bit targets only (decision 12). The existing C tests are not touched, so their binaries and cycle counts stay. Rejected: a randomized C test per CDFG (the hand edit of step 9); a C header that no test runs. |
 | 23 | How generated text reaches hand-written files (decided 2026-12-11, step 13) | **Whole generated files where possible; marked blocks only in the three file lists; the scripts ask the generator** | Generated files: `cvxif_cdfg_macros.h` (included by `cvxif_macros.h`), `cvxif_cdfg_ref.h`, `cdfg_prov_binds.svh` (included by the three testbenches). In `core/Flist.cva6`, `core/Flist.cva6_gate` and `Flist.cdfg` the generator rewrites only the lines between two markers, and `--check` compares them. The contract and equivalence scripts read the providers from `gen_cdfg_cfg.py --providers` at run time and generate the `ack_bcast_<name>` mutations from it. `SHORT` becomes one prefix rule. Rejected: a generated file list nested with `-f` in `Flist.cva6` (not every consumer of an upstream file list handles nesting); generated script text. |
 | 24 | How the "Adding a CDFG" document is validated (decided 2026-12-11, step 14) | **The document is committed first, then followed literally on a local scratch branch to add a throw-away CDFG; every action it does not prescribe is a document defect** | The branch lives in the main checkout (a worktree lacks the untracked `tools/` and `.venv`), is never merged, and is deleted afterwards; the defects are fixed on `phase2-step-a-cleanup`, each gated by the one command. The throw-away entry (`addsh`, id 4, two packed parameters, a latency set by a parameter) reaches paths no committed entry reaches. A walk by a fresh agent is an option the user may choose. |
+| 25 | When the timing check cannot judge a design (decided 2026-12-11, step 14c) | **A register group cannot be judged when its ABC run was given logic (`Extracted <n> gates`, n > 0) and reported no delay, or its log is missing; a group with no logic counts as 0 ps** | It tests the failure directly: read as 0 ps, a failed group would hide its path. Rejected: the previous proxy, the slowest group at least 0.85 of the whole-design delay, which failed a provider within budget whose deepest logic ended at an output port (0.83; that path is judged inside `cdfg_engine`) and missed a failed run of any group but the slowest. |
 
 ### 7.1 Class encoding and bit budget (settled in step 2)
 

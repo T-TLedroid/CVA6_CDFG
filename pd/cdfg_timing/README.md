@@ -75,7 +75,8 @@ The summary table has these columns:
 - **worst from input:** the slowest path from an input port. In the core, the logic on the
   other side drives that port in the same cycle, so this is only part of a longer path.
   - For a provider, its inputs come from the engine. The `cdfg_engine` design measures them
-    whole.
+    whole. The same holds for logic from a provider's registers to its outputs (`result_o`,
+    `done_o`): it ends in engine registers, so `cdfg_engine` measures and checks it.
   - For the engine, its inputs come from the core's CV-X-IF signals, so its numbers stay
     partial.
 - **vs mult:** the worst register path divided by the core multiplier's, in the same variant.
@@ -103,11 +104,16 @@ What it requires:
   highest ratios, so in practice it decides.
 - **The ratio is compared unrounded.** 0.904 fails, even though the table shows 0.90.
 - **A result that cannot be judged fails.** This covers three cases:
-  - the multiplier or the design has no measured register path;
   - the whole-design ABC run reported no delay;
-  - the slowest register group is below 0.85 of the whole-design delay. In every run so far it
-    has been 0.97 to 1.17. A much lower value means one group's ABC run reported nothing,
-    which would read as 0 ps and hide that group's path.
+  - a register group's ABC run reported no delay although Yosys gave it logic to map
+    (`Extracted <n> gates` with n above 0 in its `grp_NNN.log`), or the log is missing. Read
+    as 0 ps, that group would hide its path. A group with no logic (a register fed by a wire,
+    or outputs driven straight by registers) is never given to ABC and counts as 0 ps;
+  - the multiplier or the design has no measured register path.
+
+  Until Phase 2 step 14c the second case was a ratio: the slowest group had to reach 0.85 of
+  the whole-design delay. It rejected a provider within budget whose deepest logic went only to
+  an output port (0.83 in `booth_ks`), and it missed a failed run of any group but the slowest.
 
 Why 0.9: the variants alone move the ratio by up to 0.2, the ABC recipe differs from the
 default by about 4%, and this is one library with no wires. A provider at 0.95 would pass in
@@ -126,8 +132,9 @@ rewritten in `out/summary.md`.
 
 1. **Read the `FAIL` line.** It names the design, the variant, the ratio, and the path from
    start register to end register. `out/summary.md` has the per-register table.
-2. **`cannot be judged`:** this is a tool problem, not a timing result. Look at the logs in
-   `out/<variant>/<design>/`: `prep.log`, `analysis.log`, `abc_whole.log` and
+2. **`cannot be judged`:** this is a tool problem, not a timing result. The line names the
+   log to read first (`ABC reported no delay for group <g>; see out/<variant>/<design>/grp_NNN.log`).
+   The others are in the same folder: `prep.log`, `analysis.log`, `abc_whole.log` and
    `grp_NNN.log` (the Nth register group of `analysis.ys`). Fix the cause and rerun.
 3. **Over the limit:** the logic between two registers is too long.
    - Split it with a register, as `cdfg_prov_demo` does after its multiply. The provider then

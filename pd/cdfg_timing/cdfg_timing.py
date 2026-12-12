@@ -153,6 +153,7 @@ stime -p
 DELAY_RE = re.compile(r"Delay\s*=\s*([0-9.]+)\s*ps")
 AREA_RE = re.compile(r"Chip area for (?:top )?module '\\?([^']+)':\s*([0-9.]+)")
 START_RE = re.compile(r"Start-point = \S+ \((.*?)\)\.\s+End-point = \S+ \((.*?)\)\.")
+EXTRACT_RE = re.compile(r"Extracted (\d+) gates")
 
 FF_PREFIXES = ("DFF", "SDFF", "DLH", "DLL")
 
@@ -260,6 +261,17 @@ def parse_abc(log):
     return (float(m.group(1)) if m else None), (s.group(1) if s else ""), (s.group(2) if s else "")
 
 
+def group_measured(log):
+    """Whether a register group's ABC log gives its delay. It does if ABC reported
+    a delay, or if Yosys gave ABC no gate to map (a register fed by a wire, or
+    output ports driven straight by registers: no logic, 0 ps). A missing log, or
+    gates extracted and no delay reported, is a failed ABC run."""
+    if not Path(log).exists():
+        return False
+    text = Path(log).read_text(errors="replace")
+    return bool(DELAY_RE.search(text)) or not any(int(n) for n in EXTRACT_RE.findall(text))
+
+
 def base_name(sig):
     """'\\i_x.a_q [10]' -> 'i_x.a_q'"""
     sig = sig.lstrip("\\")
@@ -306,7 +318,8 @@ def analyse(design, variant, yosys, lib, out_root):
                 "flops": flops, "delay_ps": delay if delay is not None else 0.0,
                 "start": base_name(start) if start else "(no logic)",
                 "start_kind": kind(start) if start else "-",
-                "output": base_name(end) if (output and end) else ""}
+                "output": base_name(end) if (output and end) else "",
+                "measured": group_measured(log), "log": Path(log).name}
 
     rows = [row(g, "register", len(groups[g]), wdir / f"grp_{i:03d}.log") for i, g in enumerate(keys)]
     rows.append(row("(output ports)", "output", 0, wdir / "grp_out.log", output=True))
@@ -351,25 +364,19 @@ def short_path(p):
     return " -> ".join(short(x) for x in p.split(" -> ")) if p else ""
 
 
-# --max-ratio sanity check: a design's slowest register group must reach at
-# least this fraction of its whole-design delay (measured 0.97-1.17). Far below
-# means some group's ABC run reported no delay, which reads as 0 ps and would
-# let the path it hides pass.
-GROUP_VS_WHOLE_MIN = 0.85
-
-
 def unmeasured(s, rows):
-    """Why the summary s cannot be judged, or None if it can."""
+    """Why the summary s cannot be judged, or None if it can. A group whose ABC
+    run failed (group_measured) would read as 0 ps and hide its path."""
     if not s.get("whole_delay_ps"):
         return "the whole-design ABC run reported no delay"
+    bad = [r for r in rows if r["design"] == s["design"] and r["variant"] == s["variant"]
+           and not r["measured"]]
+    if bad:
+        more = f" and {len(bad) - 1} more group(s)" if len(bad) > 1 else ""
+        return (f"ABC reported no delay for group {short(bad[0]['endpoint'])}{more}; "
+                f"see out/{s['variant']}/{s['design']}/{bad[0]['log']}")
     if not s.get("worst_reg_ps"):
         return "no register-to-register path was measured"
-    grp = max((r["delay_ps"] for r in rows
-               if r["design"] == s["design"] and r["variant"] == s["variant"]), default=0.0)
-    if grp < GROUP_VS_WHOLE_MIN * s["whole_delay_ps"]:
-        return (f"its slowest register group ({grp:.0f} ps) is far below the whole design "
-                f"({s['whole_delay_ps']:.0f} ps): an ABC run in out/{s['variant']}/{s['design']}/ "
-                "reported no delay")
     return None
 
 
@@ -457,7 +464,8 @@ def main():
 
     with open(a.out / "groups.csv", "w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=["design", "variant", "endpoint", "endpoint_kind", "flops",
-                                           "delay_ps", "start", "start_kind", "output"])
+                                           "delay_ps", "start", "start_kind", "output"],
+                           extrasaction="ignore")
         w.writeheader()
         w.writerows(rows)
 
