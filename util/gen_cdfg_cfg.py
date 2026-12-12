@@ -5,10 +5,12 @@
 Reads config/cdfg/cdfg_table.yaml (the source of truth, see the comments there
 for the schema), validates it, checks that every provider it names exists in
 core/cvxif_example/, and writes
-  core/cvxif_example/include/cdfg_cfg_pkg.sv  (table, decoder, trace names)
-  core/cvxif_example/cdfg_prov_bank.sv        (one provider instance per CDFG)
-  verif/tb/cvxif_cdfg/cdfg_ref_pkg.sv         (testbench only: the reference and
-                                               latency expressions as functions)
+  core/cvxif_example/include/cdfg_cfg_pkg.sv     (table, decoder, trace names)
+  core/cvxif_example/cdfg_prov_bank.sv           (one provider instance per CDFG)
+  verif/tb/cvxif_cdfg/cdfg_ref_pkg.sv            (testbench only: the reference and
+                                                  latency expressions as functions)
+  verif/tests/custom/cv_xif/cvxif_cdfg_macros.h  (tests: the <mnemonic>_cls assembler
+                                                  macros and the ids no CDFG uses)
 
     python3 util/gen_cdfg_cfg.py            # (re)generate
     python3 util/gen_cdfg_cfg.py --check    # exit 1 if a committed file is stale
@@ -31,6 +33,7 @@ DEFAULT_YAML = os.path.join(REPO, "config", "cdfg", "cdfg_table.yaml")
 DEFAULT_SV = os.path.join(REPO, "core", "cvxif_example", "include", "cdfg_cfg_pkg.sv")
 DEFAULT_BANK = os.path.join(REPO, "core", "cvxif_example", "cdfg_prov_bank.sv")
 DEFAULT_REF = os.path.join(REPO, "verif", "tb", "cvxif_cdfg", "cdfg_ref_pkg.sv")
+DEFAULT_MACROS = os.path.join(REPO, "verif", "tests", "custom", "cv_xif", "cvxif_cdfg_macros.h")
 PROVIDER_DIR = os.path.join(REPO, "core", "cvxif_example")
 
 SCHEMA_VERSION = 1
@@ -508,16 +511,31 @@ def check_providers(table, provider_dir=PROVIDER_DIR):
 # --------------------------------------------------------------------------
 # Rendering
 # --------------------------------------------------------------------------
-def insn_template(c, cls):
-    """GNU as .insn line that assembles the class encoding of a CDFG."""
+def insn_template(c, cls, prefix=""):
+    """GNU as .insn line that assembles the class encoding of a CDFG. prefix goes
+    before every register and parameter name ("\\" for the body of a .macro)."""
     regs = {op["reg"] for op in c["operands"]}
-    param = " | ".join(f"({p['name']} << {p['lsb']})" if p["lsb"] else p["name"]
+    param = " | ".join(f"({prefix}{p['name']} << {p['lsb']})" if p["lsb"] else prefix + p["name"]
                        for p in c["params"]) or "0"
-    args = [cls["opcode_name"], f"0x{c['id']:x}", param, "rd" if c["writeback"] else "x0",
-            "rs1" if "rs1" in regs else "x0", "rs2" if "rs2" in regs else "x0"]
+    args = [cls["opcode_name"], f"0x{c['id']:x}", param,
+            prefix + "rd" if c["writeback"] else "x0",
+            prefix + "rs1" if "rs1" in regs else "x0", prefix + "rs2" if "rs2" in regs else "x0"]
     if c["uses_rs3"]:
-        args.append("rs3")
+        args.append(prefix + "rs3")
     return ".insn r " + ", ".join(args)
+
+
+def macro_args(c):
+    """Arguments of a CDFG's <mnemonic>_cls macro: rd, the operand registers in
+    table order, then the parameters (the order of the legacy macros)."""
+    return ["rd"] + [op["reg"] for op in c["operands"]] + [p["name"] for p in c["params"]]
+
+
+def free_ids(table):
+    """Class ids that are neither reserved nor used by a CDFG."""
+    cls = table["class"]
+    used = {c["id"] for c in table["cdfgs"]}
+    return [i for i in range(1 << cls["id_width"]) if i not in used and i not in cls["reserved_ids"]]
 
 
 def render_sv(table, yaml_rel="config/cdfg/cdfg_table.yaml"):
@@ -822,6 +840,57 @@ def render_ref(table, yaml_rel="config/cdfg/cdfg_table.yaml"):
     return "\n".join(out) + "\n"
 
 
+def render_macros(table, yaml_rel="config/cdfg/cdfg_table.yaml"):
+    """Assembler macros of the class encoding, for the full-core tests (included by
+    cvxif_macros.h, so it goes through cpp: comments are // lines only)."""
+    cls, cdfgs = table["class"], table["cdfgs"]
+    ids = free_ids(table)
+    out = []
+    w = out.append
+    w("// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0")
+    w("//")
+    w("// GENERATED FILE -- DO NOT EDIT.")
+    w(f"// Source : {yaml_rel}")
+    w("// Tool   : util/gen_cdfg_cfg.py   (python3 util/gen_cdfg_cfg.py --check verifies it)")
+    w("//")
+    w("// AutoISA Direct-CI class-encoded CDFG instructions for assembly tests (Phase 2).")
+    w("// Included by cvxif_macros.h. One macro per CDFG, <mnemonic>_cls with the")
+    w("// arguments rd, the operand registers, the parameters; its .insn line is the")
+    w("// template `python3 util/gen_cdfg_cfg.py --list` prints, and")
+    w("// util/test_gen_cdfg_cfg.py checks that it assembles to the class encoding:")
+    w(f"// opcode {cls['opcode_name']}, the CDFG id in instr[{ID_FIELD[0]}:{ID_FIELD[1]}], the parameters in "
+      f"instr[{PARAM_FIELD[0]}:{PARAM_FIELD[1]}]")
+    w("// (instr[26:25] when rs3 is an operand). For a CDFG that does not read rs3,")
+    w("// instr[31:27] holds parameter bits or zero; the coprocessor reports rs3 as not")
+    w("// read, so the core does not wait for that register.")
+    w("//")
+    w("//   id  macro                arguments")
+    for c in cdfgs:
+        w(f"//   {c['id']:<3} {c['mnemonic'] + '_cls':<20} {', '.join(macro_args(c))}")
+    w("")
+    w("#ifndef CVXIF_CDFG_MACROS_H")
+    w("#define CVXIF_CDFG_MACROS_H")
+    for c in cdfgs:
+        w("")
+        w(f"// {c['mnemonic']}_cls {', '.join(macro_args(c))} -> CDFG {c['id']} ({c['name']})")
+        for line in textwrap.wrap(c["description"], 80):
+            w(f"//   {line}")
+        if c["reference"] is not None:
+            w(f"//   rd      = {c['reference']}")
+        w(f"//   latency = {c['latency']}")
+        w(f".macro {c['mnemonic']}_cls {', '.join(macro_args(c))}")
+        w(f"    {insn_template(c, cls, prefix=chr(92))}")
+        w(".endm")
+    w("")
+    w("// Class ids that no CDFG uses (neither reserved nor in the table): an instruction")
+    w("// with one of them is illegal (cvxif_cdfg_class_illegal.S checks each).")
+    w(f"#define CDFG_NB_FREE_IDS {len(ids)}")
+    w("#define CDFG_FREE_IDS" + ("" if not ids else " " + ", ".join(f"0x{i:x}" for i in ids)))
+    w("")
+    w("#endif  // CVXIF_CDFG_MACROS_H")
+    return "\n".join(out) + "\n"
+
+
 def render_list(table):
     cls = table["class"]
     lines = [f"class {cls['name']}: opcode {cls['opcode_name']} (7'b{cls['opcode']:07b}), "
@@ -843,6 +912,8 @@ def main(argv=None):
     ap.add_argument("--bank-out", default=DEFAULT_BANK, help="generated provider bank")
     ap.add_argument("--ref-out", default=DEFAULT_REF,
                     help="generated testbench reference package")
+    ap.add_argument("--macros-out", default=DEFAULT_MACROS,
+                    help="generated assembler macros for the full-core tests")
     ap.add_argument("--check", action="store_true",
                     help="do not write; exit 1 if a generated file is missing or stale")
     ap.add_argument("--list", action="store_true", help="print the table and exit")
@@ -866,7 +937,8 @@ def main(argv=None):
     rc = 0
     for path, text in ((args.sv_out, render_sv(table, yaml_rel)),
                        (args.bank_out, render_bank(table, yaml_rel)),
-                       (args.ref_out, render_ref(table, yaml_rel))):
+                       (args.ref_out, render_ref(table, yaml_rel)),
+                       (args.macros_out, render_macros(table, yaml_rel))):
         rel = os.path.relpath(path, REPO)
         old = None
         if os.path.exists(path):

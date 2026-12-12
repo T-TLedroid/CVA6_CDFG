@@ -82,32 +82,12 @@
     .insn r MADD, 0x2, \lat, \rd, \rs1, \rs2, \rs3
 .endm
 
-# Class-encoded forms of the CDFG instructions (AutoISA Direct-CI Phase 2,
-# config/cdfg/cdfg_table.yaml): one opcode class, NMADD, with the CDFG id in
-# funct3 and the parameters in instr[31:25]. Same operands and results as the
-# legacy macros above, which stay valid (they are the table's legacy aliases).
-# Named <mnemonic>_cls; their .insn lines are the templates printed by
-# `python3 util/gen_cdfg_cfg.py --list`, and util/test_gen_cdfg_cfg.py checks
-# that every CDFG in the table has one that assembles to its class encoding.
-#
-# CUS_DELAY_CLS rd, rs1, lat -> id 1; lat in funct7[2:0], funct7[6:3] = 0.
-# The rs3 field (instr[31:27]) is x0 or, for lat >= 4, x1; the coprocessor
-# reports it as not read, so the core does not wait for it.
-.macro  cus_delay_cls rd, rs1, lat
-    .insn r NMADD, 0x1, \lat, \rd, \rs1, x0
-.endm
-
-# CUS_CDFG_DEMO_CLS rd, rs1, rs2, rs3, lat -> id 2; lat in funct2 (R4 form).
-.macro  cus_cdfg_demo_cls rd, rs1, rs2, rs3, lat
-    .insn r NMADD, 0x2, \lat, \rd, \rs1, \rs2, \rs3
-.endm
-
-# CUS_VARMUL_CLS rd, rs1, rs2 -> id 3, rd = rs1 * rs2 in max(1, bitlen(rs2))
-# engine cycles. No parameters: instr[31:25] must be 0, or it is illegal. Class
-# encoding only (no legacy alias).
-.macro  cus_varmul_cls rd, rs1, rs2
-    .insn r NMADD, 0x3, 0x0, \rd, \rs1, \rs2
-.endm
+# Class-encoded forms of the CDFG instructions (AutoISA Direct-CI Phase 2):
+# <mnemonic>_cls rd, <operand registers>, <parameters>, one per CDFG of
+# config/cdfg/cdfg_table.yaml, with CDFG_FREE_IDS (the class ids no CDFG uses).
+# util/gen_cdfg_cfg.py generates them into cvxif_cdfg_macros.h; never edit that
+# file by hand. The legacy macros above stay valid (the table's legacy aliases).
+#include "cvxif_cdfg_macros.h"
 
 # CUS_ADD_RS3_RTYPE rs1, rs2, rs3 -> .insn r CUSTOM_3, 0x1, 0x4, rs3, rs1, rs2
 # rs3 = rs1 + rs2 + rs3: rs3 sits in the rd field, which also receives the result

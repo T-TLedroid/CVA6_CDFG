@@ -8,12 +8,14 @@
     python3 util/test_gen_cdfg_cfg.py --emit-mutation NAME OUT.sv
 
 The tests cover: the committed table and its derived encodings; the generated
-package, provider bank and testbench reference package (current, one instance per
-CDFG on its own index, every provider file present); the validator (one negative
-case per rule); the reference package against eval_expr() in Verilator, at XLEN
-32 and 64; the assembler round trip of every .insn template
-and of the legacy and class-encoded (<mnemonic>_cls) macros in cvxif_macros.h; and
-the latency expressions against the measured latency CSVs (CDFGs whose latency
+package, provider bank, testbench reference package and assembler macros (current,
+one instance per CDFG on its own index, every provider file present); the validator
+(one negative case per rule); the reference package against eval_expr() in
+Verilator, at XLEN 32 and 64; the assembler round trip of every .insn template
+and of the legacy and the generated class-encoded (<mnemonic>_cls) macros that
+cvxif_macros.h provides; parameters packed at lsb != 0 (no committed entry has
+them) in the macros and the reference package, on a synthetic table; and the
+latency expressions against the measured latency CSVs (CDFGs whose latency
 depends on an operand are checked against their own test's vectors instead).
 
 The mutations are deliberately wrong-but-plausible packages. They are consumed
@@ -283,6 +285,19 @@ def test_generated_file_is_current():
             f.write(bad)
         assert g.main(["--check", "--ref-out", stale]) == 1, "--check accepted a stale reference"
         assert g.main(["--check", "--ref-out", os.path.join(d, "missing.sv")]) == 1
+        macros = g.render_macros(g.validate(raw_table()))
+        assert macros == g.render_macros(g.validate(raw_table())), "rendering is not deterministic"
+        with open(g.DEFAULT_MACROS, encoding="utf-8") as f:
+            assert f.read() == macros, \
+                "cvxif_cdfg_macros.h is stale; run python3 util/gen_cdfg_cfg.py"
+        stale = os.path.join(d, "macros.h")
+        n_free = len(g.free_ids(table))
+        bad = macros.replace(f"CDFG_NB_FREE_IDS {n_free}", f"CDFG_NB_FREE_IDS {n_free + 1}")
+        assert bad != macros, "stale-macros corruption did not apply"
+        with open(stale, "w", encoding="utf-8") as f:
+            f.write(bad)
+        assert g.main(["--check", "--macros-out", stale]) == 1, "--check accepted stale macros"
+        assert g.main(["--check", "--macros-out", os.path.join(d, "missing.h")]) == 1
 
 
 def test_provider_bank():
@@ -412,14 +427,16 @@ def _toolchain():
     return gcc[0], objcopy[0]
 
 
-def assemble(lines):
-    """Assemble instruction lines (with cvxif_macros.h available); return the words."""
+def assemble(lines, header="cvxif_macros.h", incdir=MACROS_DIR):
+    """Assemble instruction lines after #include of header, found in incdir (by
+    default cvxif_macros.h, which includes the generated cvxif_cdfg_macros.h);
+    return the words."""
     gcc, objcopy = _toolchain()
     with tempfile.TemporaryDirectory() as d:
         src, obj, binf = (os.path.join(d, n) for n in ("t.S", "t.o", "t.bin"))
         with open(src, "w", encoding="utf-8") as f:
-            f.write('#include "cvxif_macros.h"\n.text\n' + "\n".join(lines) + "\n")
-        subprocess.run([gcc, "-march=rv32im", "-mabi=ilp32", "-c", "-I", MACROS_DIR, src,
+            f.write(f'#include "{header}"\n.text\n' + "\n".join(lines) + "\n")
+        subprocess.run([gcc, "-march=rv32im", "-mabi=ilp32", "-c", "-I", incdir, src,
                         "-o", obj], check=True, capture_output=True, text=True)
         subprocess.run([objcopy, "-O", "binary", "-j", ".text", obj, binf], check=True)
         with open(binf, "rb") as f:
@@ -492,9 +509,10 @@ def test_legacy_macros_assemble():
 
 
 def test_class_macros_assemble():
-    """Every CDFG has a class-encoded macro in cvxif_macros.h (<mnemonic>_cls, same
-    arguments as the legacy macro) that assembles to its class encoding, with the
-    registers and parameters in the documented fields."""
+    """Every CDFG has a class-encoded macro (<mnemonic>_cls, same arguments as the
+    legacy macro; generated into cvxif_cdfg_macros.h, which cvxif_macros.h
+    includes) that assembles to its class encoding, with the registers and
+    parameters in the documented fields."""
     table = g.validate(raw_table())
     lines, expect = [], []
     for c in table["cdfgs"]:
@@ -660,17 +678,14 @@ def _bl_draw(rng, xlen):
     return 0 if bl == 0 else rng.getrandbits(bl - 1) | (1 << (bl - 1))
 
 
-def test_ref_pkg_matches_eval():
-    """The generated testbench reference package (cdfg_ref_pkg.sv) computes what
-    eval_expr() computes, at XLEN 32 and 64: every table CDFG for every legal
-    parameter value with corner operands (0, 1, all-ones, top bit) and 500
-    draws whose bit length is uniform, the legal parameter values themselves,
-    and SYNTHETIC through the same translator. Built and run in Verilator."""
-    vl = _verilator()
-    table = g.validate(raw_table())
-    rng = random.Random(11)
-    vecs = []   # (kind, idx, a, b, c, param, xlen, expected); kind 0 result, 1 latency,
-    #             2 synthetic, 3 parameter value (a = k), 4 number of parameter values
+def _table_vectors(table, rng, n_draws=500):
+    """Reference-check vectors for every CDFG of table, at XLEN 32 and 64: every
+    legal parameter value with corner operands (0, 1, all-ones, top bit) on the
+    registers it reads (random noise on the others), n_draws draws whose bit length
+    is uniform, and (XLEN 32) the legal parameter values themselves. Each vector is
+    (kind, idx, a, b, c, param, xlen, expected); kind 0 result, 1 latency,
+    3 parameter value (a = k), 4 number of parameter values."""
+    vecs = []
     for xlen in (32, 64):
         mask = (1 << xlen) - 1
         corners = (0, 1, mask, 1 << (xlen - 1))
@@ -692,13 +707,18 @@ def test_ref_pkg_matches_eval():
                     for s, v in zip(slots, combo):
                         ops[s] = v
                     add(ops, pv)
-            for _ in range(500):
+            for _ in range(n_draws):
                 ops = [_bl_draw(rng, xlen) for _ in range(3)]
                 add(ops, rng.choice(pvs))
             if xlen == 32:
                 vecs.append((4, idx, 0, 0, 0, 0, xlen, len(pvs)))
                 vecs.extend((3, idx, k, 0, 0, 0, xlen, v) for k, v in enumerate(pvs))
-    n_table = len(vecs)
+    return vecs
+
+
+def _synthetic_vectors(rng):
+    """Vectors (kind 2, idx = position in SYNTHETIC) for the SYNTHETIC expressions."""
+    vecs = []
     for xlen in (32, 64):
         mask = (1 << xlen) - 1
         pool = [0, 1, 2, 3, 5, 7, 31, 32, 33, 63, 64, 65, 100, mask, mask - 1, 1 << (xlen - 1)]
@@ -711,6 +731,15 @@ def test_ref_pkg_matches_eval():
             for _ in range(40):
                 a, b, c_ = (_bl_draw(rng, xlen) for _ in range(3))
                 vecs.append((2, k, a, b, c_, 0, xlen, g.eval_expr(e, dict(a=a, b=b, c=c_), xlen)))
+    return vecs
+
+
+def _sv_ref_check(table, vecs, cfg_pkg=None):
+    """Build and run, in Verilator, a testbench that evaluates every vector with
+    the reference package rendered from table (and SYNTHETIC through sv_expr).
+    cfg_pkg: the text of the cdfg_cfg_pkg to compile with it (default: the
+    committed file). Returns the MISMATCH lines (empty when all agree)."""
+    vl = _verilator()
     names = {"a": "a", "b": "b", "c": "c"}
     syn = ["package ref_syn_pkg;", "  import cdfg_ref_pkg::*;",
            "  function automatic logic [63:0] syn(input int unsigned k,",
@@ -722,6 +751,11 @@ def test_ref_pkg_matches_eval():
         with open(mem, "w", encoding="utf-8") as f:
             for v in vecs:
                 f.write("".join(f"{x & g.M64:016x}\n" for x in v))
+        cfg = os.path.join(REPO, "core", "cvxif_example", "include", "cdfg_cfg_pkg.sv")
+        if cfg_pkg is not None:
+            cfg = os.path.join(d, "cdfg_cfg_pkg.sv")
+            with open(cfg, "w", encoding="utf-8") as f:
+                f.write(cfg_pkg)
         with open(os.path.join(d, "cdfg_ref_pkg.sv"), "w", encoding="utf-8") as f:
             f.write(g.render_ref(table))
         with open(os.path.join(d, "ref_syn_pkg.sv"), "w", encoding="utf-8") as f:
@@ -761,8 +795,7 @@ endmodule
 """)
         obj = os.path.join(d, "obj")
         build = subprocess.run(
-            [vl, "--binary", "-j", "4", "-Mdir", obj, "--top-module", "ref_check_tb",
-             os.path.join(REPO, "core", "cvxif_example", "include", "cdfg_cfg_pkg.sv"),
+            [vl, "--binary", "-j", "4", "-Mdir", obj, "--top-module", "ref_check_tb", cfg,
              os.path.join(d, "cdfg_ref_pkg.sv"), os.path.join(d, "ref_syn_pkg.sv"),
              os.path.join(d, "ref_check_tb.sv"), "-Wno-fatal", "-Wno-WIDTH", "-Wno-UNUSED",
              "-Wno-DECLFILENAME", "-CFLAGS", "-O0"],
@@ -772,17 +805,79 @@ endmodule
         out = run.stdout + run.stderr
     m = re.search(r"REF CHECK (\d+) vectors, (\d+) mismatches", out)
     assert m and int(m.group(1)) == len(vecs), "the reference check did not finish:\n" + out[-2000:]
-    assert m.group(2) == "0", "the reference package disagrees with eval_expr:\n" + \
-        "\n".join(l for l in out.splitlines() if "MISMATCH" in l)
+    return [] if m.group(2) == "0" else [l for l in out.splitlines() if "MISMATCH" in l]
+
+
+def test_ref_pkg_matches_eval():
+    """The generated testbench reference package (cdfg_ref_pkg.sv) computes what
+    eval_expr() computes, at XLEN 32 and 64: every table CDFG for every legal
+    parameter value with corner operands (0, 1, all-ones, top bit) and 500
+    draws whose bit length is uniform, the legal parameter values themselves,
+    and SYNTHETIC through the same translator. Built and run in Verilator."""
+    table = g.validate(raw_table())
+    rng = random.Random(11)
+    vecs = _table_vectors(table, rng)
+    n_table = len(vecs)
+    vecs += _synthetic_vectors(rng)
+    bad = _sv_ref_check(table, vecs)
+    assert not bad, "the reference package disagrees with eval_expr:\n" + "\n".join(bad)
     return (f"{len(vecs)} vectors at XLEN 32 and 64: {n_table} for the table, "
             f"{len(vecs) - n_table} for {len(SYNTHETIC)} synthetic expressions")
+
+
+def _packed_table():
+    """The committed table plus two CDFGs whose parameters sit above bit 0 of the
+    parameter field: id 4, two operands, a 2-bit and a 3-bit parameter (lsb 0 and
+    2; the 3-bit one with a sparse value list); id 5, three operands, two 1-bit
+    parameters in funct2 (lsb 0 and 1)."""
+    raw = raw_table()
+    _extra(raw, params=[{"name": "sh", "width": 2},
+                        {"name": "md", "width": 3, "values": [0, 1, 5, 7]}],
+           reference="(a << sh) ^ (b + md)", latency="1 + md + (sh << 1)")
+    raw["cdfgs"].append(
+        {"id": 5, "name": "extra3", "mnemonic": "cus_extra3", "provider": "cdfg_prov_extra3",
+         "operands": [{"reg": "rs1", "name": "a"}, {"reg": "rs2", "name": "b"},
+                      {"reg": "rs3", "name": "c"}],
+         "params": [{"name": "u", "width": 1}, {"name": "v", "width": 1}],
+         "result": {"writeback": True, "status_width": 0},
+         "reference": "(a ^ b) + c * (u + (v << 1))", "latency": "2 + v"})
+    return g.validate(raw)
+
+
+def test_packed_params():
+    """Parameters packed above bit 0 of the parameter field, which no committed
+    CDFG has, on a synthetic table (_packed_table): the generated macros assemble
+    to the class encoding with every parameter in its bits, for every parameter
+    combination, and the generated reference package extracts each parameter as
+    eval_expr() does (Verilator, XLEN 32 and 64)."""
+    table = _packed_table()
+    packed = [c["name"] for c in table["cdfgs"] if any(p["lsb"] for p in c["params"])]
+    assert packed == ["extra", "extra3"], packed
+    lines, expect = [], []
+    for c in table["cdfgs"]:
+        for pvals in _param_cases(c):
+            args = [f"x{TEST_REGS['rd']}"] + [f"x{TEST_REGS[op['reg']]}" for op in c["operands"]]
+            lines.append(f"{c['mnemonic']}_cls " + ", ".join(args + [str(v) for v in pvals.values()]))
+            expect.append((c, pvals))
+    with tempfile.TemporaryDirectory() as d:
+        with open(os.path.join(d, "cvxif_cdfg_macros.h"), "w", encoding="utf-8") as f:
+            f.write(g.render_macros(table))
+        words = assemble(lines, "cvxif_cdfg_macros.h", d)
+    for word, (c, pvals) in zip(words, expect):
+        _check_word(c, word, pvals, "class", table)
+    vecs = _table_vectors(table, random.Random(13), n_draws=100)
+    bad = _sv_ref_check(table, vecs, g.render_sv(table))
+    assert not bad, "the reference package disagrees with eval_expr:\n" + "\n".join(bad)
+    return (f"{len(lines)} macro instructions, {len(vecs)} reference vectors, "
+            f"CDFGs {', '.join(packed)}")
 
 
 TESTS = [test_table_values, test_generated_file_is_current, test_provider_bank,
          test_provider_files, test_negative_cases, test_mutations_are_valid_and_distinct,
          test_expressions, test_insn_templates_assemble, test_legacy_macros_assemble,
          test_class_macros_assemble, test_latency_matches_measured_csv,
-         test_data_dependent_latency_matches_measured_csv, test_ref_pkg_matches_eval]
+         test_data_dependent_latency_matches_measured_csv, test_ref_pkg_matches_eval,
+         test_packed_params]
 
 
 def main(argv):

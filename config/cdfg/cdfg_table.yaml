@@ -6,9 +6,11 @@
 #     python3 util/gen_cdfg_cfg.py --check    # fail if they are stale
 #
 # turns this file into core/cvxif_example/include/cdfg_cfg_pkg.sv (table, decoder),
-# core/cvxif_example/cdfg_prov_bank.sv (provider instances) and, for testbenches
-# only, verif/tb/cvxif_cdfg/cdfg_ref_pkg.sv (reference and latency as functions).
-# Never edit the generated files by hand. Plan and status: AUTOISA_DIRECT_CI_PHASE2_PLAN.md.
+# core/cvxif_example/cdfg_prov_bank.sv (provider instances), for testbenches only
+# verif/tb/cvxif_cdfg/cdfg_ref_pkg.sv (reference and latency as functions), and for
+# the full-core tests verif/tests/custom/cv_xif/cvxif_cdfg_macros.h (assembler
+# macros). Never edit the generated files by hand. Plan and status:
+# AUTOISA_DIRECT_CI_PHASE2_PLAN.md.
 #
 # ---------------------------------------------------------------------------
 # Encoding of the CDFG class (one major opcode, cdfg_id in funct3)
@@ -35,10 +37,11 @@
 # Per-CDFG fields
 #   id            unique, inside the id field, not reserved. Never reuse or renumber.
 #   name          lower_snake_case; NAME (upper case) is what the event trace prints.
-#   mnemonic      assembler macro name. The class-encoded macro is <mnemonic>_cls
-#                 (verif/tests/custom/cv_xif/cvxif_macros.h, written by hand
-#                 until generator v1; a generator test checks it against the
-#                 .insn template that --list prints).
+#   mnemonic      assembler macro name. The class-encoded macro <mnemonic>_cls
+#                 (arguments rd, the operand registers, the parameters) is
+#                 generated into verif/tests/custom/cv_xif/cvxif_cdfg_macros.h,
+#                 which cvxif_macros.h includes; its .insn line is the template
+#                 that --list prints.
 #   provider      SystemVerilog module implementing the provider contract
 #                 (AUTOISA_DIRECT_CI_PROVIDER_CONTRACT.md), declared in
 #                 core/cvxif_example/<provider>.sv (the generator checks this).

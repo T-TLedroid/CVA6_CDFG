@@ -14,15 +14,19 @@
 # 7d; plan §7.1, decision 7). The coprocessor does not accept them, so the core
 # raises an illegal-instruction exception.
 #
-#   cases 1-4  ids 4-7 (the table configures ids 1-3; id 0 is reserved)
+#   cases 1-4  every class id the table does not configure, numbered from 1:
+#              CDFG_FREE_IDS, generated with the macros (cvxif_cdfg_macros.h);
+#              today ids 4-7 (the table configures ids 1-3; id 0 is reserved).
+#              A new CDFG takes its id out of this list.
 #   case 5     cus_varmul's id (3) with parameter bit 25 set; varmul declares no
 #              parameters, so all of instr[31:25] must be 0. Bit 25 is the bit
 #              the other CDFGs use for lat_sel.
 #   case 6     cus_delay's id with a parameter bit it does not declare (bit 28)
 #   case 7     positive control: id 0 is still the ALU's NMADD example
 #              (cus_add_rs3_nmadd, rd = ~(rs1 + rs2 + rs3)) and does not trap.
-#              rs3 is x0: copro_alu adds rs3 only when NrRgprPorts == 3, and
-#              cv32a65x (superscalar) gives the coprocessor 6 ports
+#              rs3 is x0, so the expected value does not depend on whether the
+#              ALU reads rs3 (before Phase-2 step R it did not on cv32a65x,
+#              whose 6 register ports failed its NrRgprPorts == 3 guard)
 #
 # Per rejected case: rd holds a marker and rs1 a different value; the
 # instruction must trap exactly once, at its own address, with mcause 2
@@ -85,11 +89,14 @@ handle_trap:
   .globl main
 main:
 
-    # --- Cases 1-4: ids the table does not configure ---
-    REJECT 1, 0x4, 0x0
-    REJECT 2, 0x5, 0x0
-    REJECT 3, 0x6, 0x0
-    REJECT 4, 0x7, 0x0
+    # --- Cases 1-4: ids the table does not configure (CDFG_FREE_IDS) ---
+#if CDFG_NB_FREE_IDS > 0
+    .set free_case, 0
+    .irp id, CDFG_FREE_IDS
+    .set free_case, free_case + 1
+    REJECT free_case, \id, 0x0
+    .endr
+#endif
 
     # --- Case 5: cus_varmul's id (3) with parameter bit 25 set; varmul
     #     declares no parameters ---
