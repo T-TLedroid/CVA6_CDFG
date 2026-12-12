@@ -7,9 +7,13 @@
 #
 # turns this file into core/cvxif_example/include/cdfg_cfg_pkg.sv (table, decoder),
 # core/cvxif_example/cdfg_prov_bank.sv (provider instances), for testbenches only
-# verif/tb/cvxif_cdfg/cdfg_ref_pkg.sv (reference and latency as functions), and for
-# the full-core tests verif/tests/custom/cv_xif/cvxif_cdfg_macros.h (assembler
-# macros). Never edit the generated files by hand. Plan and status:
+# verif/tb/cvxif_cdfg/cdfg_ref_pkg.sv (reference and latency as functions) and
+# cdfg_prov_binds.svh (checker binds), for the full-core tests
+# verif/tests/custom/cv_xif/cvxif_cdfg_macros.h (assembler macros) and
+# cvxif_cdfg_ref.h (C reference), and the provider lines between the
+# "BEGIN/END CDFG providers" markers of core/Flist.cva6, core/Flist.cva6_gate and
+# verif/tb/cvxif_cdfg/Flist.cdfg. Never edit the generated files by hand.
+# Adding a CDFG, step by step: AUTOISA_DIRECT_CI_ADDING_A_CDFG.md. Plan and status:
 # AUTOISA_DIRECT_CI_PHASE2_PLAN.md.
 #
 # ---------------------------------------------------------------------------

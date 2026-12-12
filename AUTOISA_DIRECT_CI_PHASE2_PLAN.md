@@ -27,7 +27,7 @@
 | 11 Unit-testbench protocol matrix for every CDFG | **Done** (2026-12-11) | §4.6 (sub-steps 11a-11e); decisions 18-20 in §7, decision 19 amended in 11b (latency modulo 2^XLEN, at most 65535 cycles). The generator also writes the testbench reference `verif/tb/cvxif_cdfg/cdfg_ref_pkg.sv` (13 generator tests, the new one compares it with Python on 34,464 vectors in Verilator). `cdfg_tb.sv` runs, for every table index, the full matrix (functional, kill queued / running / done cycle / buffered, backpressure 1/2/4/8, queue-full, commit gate, randomized), every ordered pair back to back, and a 300-job mixed stream: 3,069 checks (664 in sections 1-17, unchanged). A new CDFG needs no unit-testbench change except the checker `bind`. No hardware change; `results/` unchanged. Evidence below |
 | 12 Contract checks for every index; CV-X-IF issue checker | **Done** (2026-12-11) | §4.6 (sub-steps 12a-12c); decision 21 in §7. The contract self-test's dispatch run draws every table index, with result and latency from `cdfg_ref_pkg`, plus one `+IDX` run per table entry: 8 PASS lines, the four other statistics lines unchanged. A simulation-only checker, `core/cvxif_example/cvxif_issue_checker.sv` (`CVXIF_ISSUE_CHECK`, set by the one command and the differential), stops a test whose coprocessor accepts an instruction before the registers it reads are valid; it closes the step-R gap (the `instr_decoder.sv` guard break now fails two of the one command's tests). Differential: 31/31, traces and events identical to step 10. Evidence below |
 | 13 Generator v1 | **Done** (2026-12-11) | §4.7 (sub-steps 13.0-13d); decisions 22-23 in §7. The generator also writes the class-encoded test macros and the free ids, a C reference with `cdfg_exec()`, the testbenches' checker binds, and the provider lines of the three file lists (between markers); the contract and equivalence scripts take the providers from `--providers`; the timing report names providers by one rule. A new full-core test, `autoisa_direct_ci_table.c`, runs every table index and legal parameter value through the core (408 jobs; 12 full-core tests). 15 generator tests. Everything that existed is unchanged: cycles and `ACCEPT` counts, CSVs, unit, contract and equivalence output, timing figures; differential 31/31. Evidence below |
-| 14-15 | 14.0 **Done** (2026-12-11); 14a-14d and 15 planned | §4.7 (sub-steps 14.0, 14a-14d, 15); decision 24 in §7. 14.0 made the two latency tests read every parameter from its bits of the trace's parameter field, so a CDFG may have several (test-only; evidence below). 14 writes the "Adding a CDFG" document and validates it with a throw-away entry; 15 writes the results document |
+| 14-15 | 14.0, 14a **Done** (2026-12-11); 14b-14d and 15 planned | §4.7 (sub-steps 14.0, 14a-14d, 15); decision 24 in §7. 14.0 made the two latency tests read every parameter from its bits of the trace's parameter field, so a CDFG may have several (test-only; evidence below). 14a wrote [`AUTOISA_DIRECT_CI_ADDING_A_CDFG.md`](./AUTOISA_DIRECT_CI_ADDING_A_CDFG.md); 14b validates it with a throw-away entry; 15 writes the results document |
 
 **Evidence for step 3** (the refactor is required to change nothing observable):
 - Unit testbench, unmodified: 332 checks pass and its complete output, including all 1,169 event-trace lines, is byte-identical to the Phase-1 engine's.
@@ -2032,6 +2032,16 @@ bind include); the timing README (the short names).
   a CDFG with parameters or a data-dependent latency needs a directed test and its CSV
   (`test_latency_matches_measured_csv`, `test_data_dependent_latency_matches_measured_csv`).
   CLAUDE.md points to it. Commit.
+  *Done (2026-12-11).* Its worked examples are the committed entries (`delay`, `cdfg_demo`,
+  `varmul`) and placeholders, not `addsh`, so that the walk applies it rather than copies it.
+  Beyond the list above it gives the golden-value formulas (checked against the three
+  committed entries), a command that records the full-core cycle counts before and after,
+  the expected `git status`, and the testbench bounds that limit a long latency in practice
+  (the unit testbench's mixed stream, the contract self-test's per-index floors, the
+  full-core 2,000,000-cycle limit). What it expects of stages it has not seen run with a
+  fourth CDFG (the standalone contract lines, the equivalence seed lines) is marked
+  "expected", for the walk to confirm. The table's header comment now lists every generated
+  output and points to the document.
 - **14b** The walk, on a local branch `scratch/step14-walk` from the 14a commit, in the main
   checkout: a throw-away entry `addsh` (id 4, `cdfg_prov_addsh`, rs1 and rs2, parameters `sh`
   and `dly` of 2 bits each, `reference: "(a + b) << sh"`, `latency: "1 + (dly << 1)"`,

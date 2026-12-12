@@ -180,8 +180,10 @@ rd = rs1 * rs2 in max(1, bitlen(rs2)) cycles, the first latency that depends on 
 `cvxif_example_coprocessor.sv` did not change; the RTL change is the provider plus the two
 generated files. Since step 13 the generator also writes the test macros, a C reference, the
 checker binds and the provider lines of the file lists, and the scripts take the providers from
-`--providers`; what a new CDFG still needs by hand (its golden values in `test_table_values`, a
-directed test and its CSV) is listed in the Phase-2 plan below the §4 table.
+`--providers`. How to add a CDFG, step by step, with what each stage checks and the limits:
+`AUTOISA_DIRECT_CI_ADDING_A_CDFG.md` (besides the table entry and the provider, a new CDFG needs
+its golden values in `test_table_values` and, if its latency is not a constant, a directed test
+and its CSV).
 Its tests are `cvxif_cdfg_varmul.S` (latency of every job checked against the table) and
 `autoisa_direct_ci_varmul.c`. Since step 11 the engine unit testbench (`cdfg_tb.sv`) runs the
 protocol matrix (kill queued / running / done cycle / buffered, backpressure 1/2/4/8,
@@ -201,6 +203,7 @@ Documents:
 - `AUTOISA_DIRECT_CI_TUTORIAL.md` (spec), `AUTOISA_DIRECT_CI_DESIGN.md`, `AUTOISA_DIRECT_CI_RESULTS.md` — Phase 1
 - `AUTOISA_DIRECT_CI_PHASE2_PLAN.md` — Phase 2 plan and current status (configuration-driven CDFG providers)
 - `AUTOISA_DIRECT_CI_PROVIDER_CONTRACT.md` — engine/provider interface rules C1-C6
+- `AUTOISA_DIRECT_CI_ADDING_A_CDFG.md` — how to add a CDFG (table entry, provider, tests), what each regression stage checks for it, limits, troubleshooting
 - `AUTOISA_DIRECT_CI_SETUP.md` — local tool environment
 - `pd/cdfg_timing/README.md` — does a provider fit in one cycle: method, latest results, limits, the regression check and what to do when it fails
 - `pd/cdfg_timing/yosys_synth_guide.md` — hands-on Yosys synthesis and timing tutorial (practice files in `pd/cdfg_timing/lab/`)
