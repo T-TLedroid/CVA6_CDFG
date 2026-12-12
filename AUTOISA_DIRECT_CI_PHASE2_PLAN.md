@@ -29,6 +29,7 @@
 | 13 Generator v1 | **Done** (2026-12-11) | §4.7 (sub-steps 13.0-13d); decisions 22-23 in §7. The generator also writes the class-encoded test macros and the free ids, a C reference with `cdfg_exec()`, the testbenches' checker binds, and the provider lines of the three file lists (between markers); the contract and equivalence scripts take the providers from `--providers`; the timing report names providers by one rule. A new full-core test, `autoisa_direct_ci_table.c`, runs every table index and legal parameter value through the core (408 jobs; 12 full-core tests). 15 generator tests. Everything that existed is unchanged: cycles and `ACCEPT` counts, CSVs, unit, contract and equivalence output, timing figures; differential 31/31. Evidence below |
 | 14 "Adding a CDFG" | **Done** (2026-12-12) | §4.7 (sub-steps 14.0, 14a-14d); decisions 24-25 in §7. [`AUTOISA_DIRECT_CI_ADDING_A_CDFG.md`](./AUTOISA_DIRECT_CI_ADDING_A_CDFG.md), validated by a fresh agent adding the throw-away CDFG `addsh` (id 4, two packed parameters, latency set by one) from the document alone on a scratch branch: the first walk (14b) went green only after three fixes the document did not prescribe (the illegal-id test's fixed trap count, the generator tests' fixed ids, the timing check's 0.85 rule); 14c fixed them (decision 25) and the document; the second walk was green at its first regression run, changed exactly the files the document lists, and its rerun reproduced every cycle count and both new CSVs. Its 11 text defects were fixed in 14d, without a third walk. Both branches deleted; the one command rebuilt to 3 CDFGs and 12 tests each time with every cycle count unchanged. 14.0 made the two latency tests read every parameter from its bits of the trace's parameter field (test-only; evidence below) |
 | 15 Results document | **Done** (2026-12-12) | [`AUTOISA_DIRECT_CI_PHASE2_RESULTS.md`](./AUTOISA_DIRECT_CI_PHASE2_RESULTS.md), every figure from fresh runs at `a27e7132c`: the one command (exit 0 in 3 min 54 s; 3,069 unit checks; 12/12 full-core tests with every cycle count and CSV unchanged; all six stages PASS) and then the differential alone (31/31 pairs identical, 10/10 Phase-2-only runs, both canaries fail on Phase 1; summary identical to step 13c). Each §9 criterion with its evidence, the files Phase 2 added or changed, limits and follow-on work. Documents only; the timing README's "today's worst" line corrected (it named the engine, 0.763; the worst is `cdfg_prov_demo`, 0.776). With it every §9 criterion is met |
+| Third walk of "Adding a CDFG" (after step 15) | **Done** (2026-12-12) | At the user's request a fresh agent walked [`AUTOISA_DIRECT_CI_ADDING_A_CDFG.md`](./AUTOISA_DIRECT_CI_ADDING_A_CDFG.md) as fixed in 14d, at `f5fbcec5c`, adding `addsh` again on a scratch branch (§4.7): green at its first regression run, exactly the 20 files of step 7.3 with only the edits the document prescribes, every stage as the document says and as in the 14c re-walk, 19 minutes. Criteria written before the walk; all held. Its 10 defects, all minor, were fixed afterwards in the document, and in three descriptions that named the three-CDFG table (the header comment of `autoisa_direct_ci_table.c`, the timing README, SETUP) and the run times in CLAUDE.md; these fixes were not walked. Branch deleted; the one command back at 3 CDFGs and 12 tests with every cycle count unchanged |
 
 **Evidence for step 3** (the refactor is required to change nothing observable):
 - Unit testbench, unmodified: 332 checks pass and its complete output, including all 1,169 event-trace lines, is byte-identical to the Phase-1 engine's.
@@ -2155,6 +2156,38 @@ Stage 2's trace check covers the four traces that give CSVs. On the 64-bit targe
 it is `cdfg_prov_demo` (0.776). The Phase-1 results now point to this document, and their two
 rs3 notes say what `autoisa_direct_ci_table` covers and what it does not.
 
+**After 15: the third walk** of the document (2026-12-12, at the user's request). The guide as
+fixed in 14d, at `f5fbcec5c`, walked by a fresh agent with the rules and the `addsh` entry of
+the 14c re-walk. The criteria, written before the walk: the first step-6 run green; `git status`
+before the commit exactly the step-7.3 list, with only the edits the document prescribes; no
+defect rated blocker or major. All three held. The first step-6 run passed (4 min 39 s) and the
+rerun reproduced its cycles and both new CSVs. The commit held exactly the 20 listed files: in
+`util/test_gen_cdfg_cfg.py` only the `want` entry, in CLAUDE.md only the three counts, the
+testlist entry appended with `<path_var>` literal, the subject as the document gives it. Every
+stage showed what the 14c re-walk showed: unit 3,069 -> 3,899 checks (664 unchanged), `idx 3
+ADDSH` and its `+IDX` run, `ack_bcast_addsh`, 15 timing pairs (`addsh` 0.114 of the
+multiplier), free ids 5-7, `autoisa_direct_ci_table` 408 -> 792 jobs, `cvxif_cdfg_class_illegal`
+2,316 -> 2,112 cycles, nothing else changed. The walker once ran a command whose glob matched a
+folder it was told not to read; the permission system refused it and nothing was read.
+The 10 defects, all minor, were fixed in the commit that records the walk:
+- the stage-1 build lines are not a reliable difference (D1), and step 6 now gives a log
+  comparison that leaves them out, and says what the cycle diff must show (D6);
+- the directed test needs only the combinations of the parameters the latency names (D2);
+- which latency test's note changes, and what its "(cdfg, lat_sel) points" count (D3);
+- CLAUDE.md writes the unit check count with a thousands comma (D4);
+- three descriptions still named the three-CDFG table outside step 7.1's list: the header
+  comment of `autoisa_direct_ci_table.c` (now the per-combination formula, with the Phase-2
+  count labeled), the timing README's worst-ratio sentence (now points to `out/summary.md`,
+  with the Phase-2 figures labeled) and SETUP's stage-2 row (D5);
+- every line of the contract stage's dispatch run changes, and the existing `+IDX` runs do not
+  (D7);
+- the run times are given once, in step 0, from the measured runs, and in CLAUDE.md (D8);
+- step 0 records the table test's job count, and step 7.1 checks the new count against the
+  formula (D9);
+- the cycle files are sorted by name, so the new test's line is not last there (D10).
+These fixes were not walked. Records: `tools/walk3/` (log, defects, patch),
+`tools/step15/walk3_criteria.md` (criteria and verdict).
+
 ## 5. Second ("structurally different") CDFG candidates
 
 The existing demo is a fixed 3-stage mul/add/xor graph. The new CDFG should differ in *shape*, not just constants:
@@ -2339,5 +2372,5 @@ rest against the regression oracle, followed by one advanced-model review of the
 - [x] Unit TB protocol matrix (kill ×3 states + race, backpressure 1/2/4/8, queue-full, commit gate) passes for every provider and for mixed back-to-back CDFGs. *(Step 9e: for `varmul` kill while running, the race, backpressure 1/2/4/8, and one mixed delay/varmul/demo queue. Step 11: for every table index, from the reference generated from the table: kill queued, running, in the done cycle and buffered, backpressure 1/2/4/8, queue-full, commit gate and randomized jobs; every ordered pair back to back and a 300-job mixed stream. 3,069 checks; a new CDFG needs no testbench change except the checker `bind`. Step 12a: the contract testbench's dispatch run for every index too.)*
 - [x] Events/CSV carry `cdfg_id` and `job_seq`; reused transaction ids are distinguishable. *(Step 10: every `[cdfg]` line and both CSV kinds; `*_latency.csv` has one row per job, keyed by `job_seq`. The fields are checked on every equivalence seed, in stage 2 and on every Phase-2 log of the differential.)*
 - [x] A variable-latency provider passes, showing the engine makes no fixed-latency assumption. *(Step 9: `varmul` latencies 1..32 measured through the core and checked against the table, and through the engine in the unit testbench, with kill while running, kill in the done cycle and backpressure.)*
-- [x] "Adding a CDFG" doc validated by adding a throw-away entry using only that doc. *(Step 14: [`AUTOISA_DIRECT_CI_ADDING_A_CDFG.md`](./AUTOISA_DIRECT_CI_ADDING_A_CDFG.md). A fresh agent added `addsh` (id 4, two packed parameters, latency set by one) from the document alone; the first walk needed three fixes outside the document, made in 14c; the second was green at its first regression run with exactly the files the document lists, §4.7. Validated against the document at `16c29992b`; 14d's text fixes, among them the step-7.3 list, were not walked.)*
+- [x] "Adding a CDFG" doc validated by adding a throw-away entry using only that doc. *(Step 14: [`AUTOISA_DIRECT_CI_ADDING_A_CDFG.md`](./AUTOISA_DIRECT_CI_ADDING_A_CDFG.md). A fresh agent added `addsh` (id 4, two packed parameters, latency set by one) from the document alone; the first walk needed three fixes outside the document, made in 14c; the second was green at its first regression run with exactly the files the document lists, §4.7. Validated against the document at `16c29992b`; 14d's text fixes, among them the step-7.3 list, were not walked. A third walk after step 15 validated the document at `f5fbcec5c`, 14d's fixes included: green at the first run, exactly the 20 files of step 7.3, 10 minor defects, fixed afterwards and not walked.)*
 - [x] Phase-2 results document written. *(Step 15: [`AUTOISA_DIRECT_CI_PHASE2_RESULTS.md`](./AUTOISA_DIRECT_CI_PHASE2_RESULTS.md), from fresh runs of the one command and the differential at `a27e7132c`.)*

@@ -240,7 +240,7 @@ The whole summary matches the step-13c run line for line. It is saved in
 | Unit-testbench protocol matrix passes for every provider and for mixed back-to-back CDFGs | Stage 1: the matrix for each of the 3 indexes (kill in 4 states, backpressure 1/2/4/8, queue-full, commit gate, randomized), 9 ordered pairs, a 300-job mixed stream; the contract testbench's dispatch run for every index | `verif/tb/cvxif_cdfg/cdfg_tb.sv` (sections 18-20), generated `cdfg_ref_pkg.sv` |
 | Events and CSVs carry `cdfg_id` and `job_seq`; reused transaction ids are distinguishable | Every `[cdfg]` line ends with both fields. `*_latency.csv` has one row per job, keyed by `job_seq`. The fields are checked in stage 2 (the four traces that give CSVs), stage 5 (79,419 jobs over 3 seeds) and on every Phase-2 log of the differential | `cdfg_events_to_csv.py check`, `results/autoisa_direct_ci/*.csv` |
 | A variable-latency provider passes | `varmul`: 84 jobs through the core at latencies 1..32, each equal to the table's; through the engine with kills, backpressure and the mixed stream; contract runs with 32 distinct latencies | `cdfg_prov_varmul.sv`, `varmul_latency.csv`, stages 1-3 |
-| "Adding a CDFG" document validated by adding a throw-away entry using only the document | A fresh agent added `addsh` (id 4, two packed parameters, latency set by one of them) from the document alone. The first walk needed three fixes outside the document, made in step 14c. The second walk passed at its first regression run, changing exactly the files the document lists. Step 14d's text fixes were not walked | [`AUTOISA_DIRECT_CI_ADDING_A_CDFG.md`](./AUTOISA_DIRECT_CI_ADDING_A_CDFG.md); plan §4.7 (14b-14d) |
+| "Adding a CDFG" document validated by adding a throw-away entry using only the document | A fresh agent added `addsh` (id 4, two packed parameters, latency set by one of them) from the document alone. The first walk needed three fixes outside the document, made in step 14c. The second walk passed at its first regression run, changing exactly the files the document lists. Step 14d's text fixes were not walked. *Update 2026-12-12, after this document: a third walk validated the document at `f5fbcec5c`, 14d's fixes included (plan §4.7, "After 15").* | [`AUTOISA_DIRECT_CI_ADDING_A_CDFG.md`](./AUTOISA_DIRECT_CI_ADDING_A_CDFG.md); plan §4.7 (14b-14d) |
 | Phase-2 results document written | This document | — |
 
 ## 4. Files added or changed by Phase 2
@@ -359,6 +359,9 @@ This document is added after that range, by the step-15 commit.
 10. **"Adding a CDFG" was validated before its last text fixes.** The second walk used the
     document at `16c29992b`. Step 14d's fixes, among them the list of files to commit, have not
     been walked. A third walk is optional.
+    *Update 2026-12-12, after this document: the third walk ran on the document at `f5fbcec5c`,
+    14d's fixes included. It was green at its first run and changed exactly the 20 listed files;
+    its 10 minor defects were fixed afterwards, and those fixes were not walked (plan §4.7).*
 
 **The Phase-1 follow-on items, now**
 
@@ -372,6 +375,6 @@ This document is added after that range, by the step-15 commit.
 Further work:
 - a non-NMADD opcode class, so the 64-bit target runs CDFGs through the core;
 - a CDFG with a status output;
-- the third walk of "Adding a CDFG";
+- the third walk of "Adding a CDFG" (*done 2026-12-12, after this document; see limit 10*);
 - an advanced-model review of the whole Phase-2 diff (plan §8). This review is started by the
   user (`/code-review`).

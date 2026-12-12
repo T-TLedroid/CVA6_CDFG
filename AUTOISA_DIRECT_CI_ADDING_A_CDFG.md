@@ -71,14 +71,20 @@ means something in this document or in the checks is wrong.
      printf "%s %s\n" "$(basename "$f" .cv32a65x.log.iss)" \
        "$(grep -oE '(SUCCESS|FAILED) \*\*\* .*after [0-9]+ cycles' "$f" | tail -1)"
    done > tools/cdfg_add/before_cycles.txt
+   grep -c '\[cdfg\] ACCEPT' verif/sim/out_autoisa_direct_ci/veri-testharness_sim/autoisa_direct_ci_table.cv32a65x.log.iss \
+        > tools/cdfg_add/before_jobs.txt
    ```
-   It takes 4-6 minutes and must print `ALL AUTOISA DIRECT-CI VERIFICATION PASSED`, followed
-   by the list of CSV reports (`grep -c 'ALL AUTOISA DIRECT-CI VERIFICATION PASSED'
-   tools/cdfg_add/before.log` prints 1). `git status --short results/` must print nothing.
+   The regression takes 4-5 minutes, and 5-6 when it rebuilds the core (step 6 does);
+   `autoisa_direct_ci_table` makes it longer as the table grows. It must print
+   `ALL AUTOISA DIRECT-CI VERIFICATION PASSED`, followed by the list of CSV reports
+   (`grep -c 'ALL AUTOISA DIRECT-CI VERIFICATION PASSED' tools/cdfg_add/before.log` prints 1).
+   `git status --short results/` must print nothing.
    `before_cycles.txt` has one line per test in `TESTS` of `verif/regress/autoisa_direct_ci.sh`,
    each `SUCCESS`. The `-newer` filter keeps only the logs this run wrote: the
    output folder is never cleaned, so it may hold logs of tests that no longer exist (for
-   example from an earlier try on another branch).
+   example from an earlier try on another branch). `before_jobs.txt` holds the number of jobs
+   `autoisa_direct_ci_table` ran, which it does not print; step 7.1 needs it, and step 6
+   overwrites the trace it is counted from.
 3. Choose:
    - an **id**: a value in 1..7 that no CDFG uses. `python3 util/gen_cdfg_cfg.py --list`
      shows the ids in use; `CDFG_FREE_IDS` in `verif/tests/custom/cv_xif/cvxif_cdfg_macros.h`
@@ -294,8 +300,10 @@ trap ends it too. How many cases depends on what the latency uses:
   combination of the legal values of the parameters that the latency expression names.
   `test_latency_matches_measured_csv` reads the parameter field of every measured job from the
   CSV (column `lat`), splits it into the parameters, compares the measured latency with the
-  expression, and requires each such combination to have been measured. If there are few
-  parameter combinations, cover them all.
+  expression, and requires each such combination to have been measured. That is all the
+  check needs. The parameters the latency does not name are your choice:
+  `autoisa_direct_ci_table` already runs every legal combination of all parameters against
+  the reference, so cover them here only as far as you want this test to check results too.
 - **Latency set by operand data** (like `varmul`): issue every instance of the CDFG through a
   macro whose name starts with `VEC`, one macro line per instruction, in program order, and use
   `<mnemonic>_cls` nowhere outside a `.macro`. Each line is `VEC<suffix> n, <operands in the
@@ -323,7 +331,8 @@ Then wire the test in:
    ```
    `<path_var>` is written as it stands: `cva6.py` replaces it. Only `<name>` is yours.
 2. `verif/regress/autoisa_direct_ci.sh`: append `cvxif_cdfg_<name>` at the end of `TESTS`
-   (the existing tests keep their places in the output you compare in step 6), and below the
+   (the existing tests keep their places in the stage-2 lines of the log; in the cycle files,
+   which are sorted by name, your test's line lands among the others), and below the
    other `csv_events` lines add
    ```bash
    csv_events cvxif_cdfg_<name> <name>_events.csv <name>_latency.csv
@@ -340,20 +349,29 @@ touch tools/cdfg_add/stamp
 bash verif/regress/run_autoisa_direct_ci_all.sh 2>&1 | tee tools/cdfg_add/after.log
 ```
 
-The core is rebuilt, so this takes 5-7 minutes, more as the table grows
-(`autoisa_direct_ci_table` runs every CDFG). It must print
+The core is rebuilt (step 0 gives the time). It must print
 `ALL AUTOISA DIRECT-CI VERIFICATION PASSED` (check with the `grep -c` of step 0, on
 `after.log`). Then write the cycle counts again (the `find` loop
-of step 0, into `tools/cdfg_add/after_cycles.txt`) and compare both logs and both cycle files
-with the ones from step 0. What each stage checks for the new CDFG, and what may and may not
-change:
+of step 0, into `tools/cdfg_add/after_cycles.txt`) and compare both with step 0. The unit
+testbench's build lines differ from run to run, so leave them out of the log comparison:
+
+```bash
+F='^(g\+\+|Archive|echo|rm |make)'
+diff <(grep -vE "$F" tools/cdfg_add/before.log) <(grep -vE "$F" tools/cdfg_add/after.log)
+diff tools/cdfg_add/before_cycles.txt tools/cdfg_add/after_cycles.txt
+```
+
+The cycle diff must show the changed lines of `autoisa_direct_ci_table` and
+`cvxif_cdfg_class_illegal`, one added line for your directed test if you wrote one, and
+nothing else. Read the log diff stage by stage against this table of what each stage checks
+for the new CDFG, and what may and may not change:
 
 | Stage | What it checks for the new CDFG | Changes | Must not change |
 |---|---|---|---|
-| `[1/6]` unit testbench | every kill, backpressure, queue-full and commit-gate case, every ordered pair, and a mixed stream, with each job's result and latency from the reference; the bound contract checker | the `SUMMARY` check count; one more `matrix <NAME>` line; `matrix: N CDFGs`, `pairs: N*N ordered pairs`, the mixed-stream line; the testbench's build lines (it is rebuilt because generated files changed, where the step-0 log shows `make: Nothing to be done`) | `sections 1-17: 664 checks passed, 0 FAILED` |
+| `[1/6]` unit testbench | every kill, backpressure, queue-full and commit-gate case, every ordered pair, and a mixed stream, with each job's result and latency from the reference; the bound contract checker | the `SUMMARY` check count; one more `matrix <NAME>` line; `matrix: N CDFGs`, `pairs: N*N ordered pairs`, the mixed-stream line; the testbench's build lines, which the `diff` above leaves out (it is rebuilt because generated files changed; step 0 may have rebuilt it too) | `sections 1-17: 664 checks passed, 0 FAILED` |
 | `[2/6]` full core | `autoisa_direct_ci_table` runs every legal parameter combination with corner and random operands against the C reference; `cvxif_cdfg_class_illegal` rejects the ids that stay free; your directed test | a new `SUCCESS` line for your test (last, see step 5); the cycles of `autoisa_direct_ci_table` (it runs your CDFG too) and `cvxif_cdfg_class_illegal` (it rejects one id fewer); for each new CSV a `[cdfg_report] wrote ...` line, and after the latency one a summary line per parameter-field value | the cycles of every other test; every existing CSV (byte for byte) |
-| `[3/6]` contract self-test | the dispatcher's run draws the new index; one more `+IDX` run for it alone | one more `idx` line in the dispatch run and the dispatch statistics; one more `+IDX` run, which prints two statistics lines (`cdfg_dispatch idx <n> <NAME>: ...` and `idx <n> <NAME> ...`) and `PASS (cdfg_dispatch idx <n> <NAME>, ...)`. `<n>` is the entry's position in the table counted from 0 (the first column of `--providers`), not its id | the `cdfg_prov_ref` line and the eight mutations; expected also the standalone `cdfg_prov_delay`, `_demo` and `_varmul` lines |
-| `[4/6]` configuration checks | the generated files are current; your golden values; the latency against your CSV | `(N CDFGs)` in the nine `is up to date` lines; the notes (counts in brackets) of several generator tests, the latency tests' included; the `[cdfg_cfg_check] PASS: ...` counts | `15 passed, 0 failed, 0 skipped` |
+| `[3/6]` contract self-test | the dispatcher's run draws the new index; one more `+IDX` run for it alone | every line of the dispatch run (`cdfg_dispatch: ...` and its `idx` lines: its draws are now spread over one more index, which gets its own `idx` line); one more `+IDX` run, which prints two statistics lines (`cdfg_dispatch idx <n> <NAME>: ...` and `idx <n> <NAME> ...`) and `PASS (cdfg_dispatch idx <n> <NAME>, ...)`. `<n>` is the entry's position in the table counted from 0 (the first column of `--providers`), not its id | the `cdfg_prov_ref` line and the eight mutations; expected also the standalone `cdfg_prov_delay`, `_demo` and `_varmul` lines and the `+IDX` runs of the existing indexes |
+| `[4/6]` configuration checks | the generated files are current; your golden values; the latency against your CSV | `(N CDFGs)` in the nine `is up to date` lines; the notes (counts in brackets) of several generator tests, among them the latency test for your kind of latency: `test_latency_matches_measured_csv` for one set by parameters (it calls its points `(cdfg, lat_sel) points` whatever the parameters are called: one per combination of the parameters the latency names), `test_data_dependent_latency_matches_measured_csv` for one set by operand data; the `[cdfg_cfg_check] PASS: ...` counts | `15 passed, 0 failed, 0 skipped` |
 | `[5/6]` equivalence | `ack_bcast_<short>`, where `<short>` is the provider name without `cdfg_prov_` (`ack_bcast_varmul` for `cdfg_prov_varmul`): the dispatcher acks your idle provider, and its bound checker must catch it as `C3 [<provider>]` | one more mutation line | the three seed lines (expected: the equivalence testbench issues only the two Phase-1 operations) |
 | `[6/6]` timing | your provider alone (its register-to-register paths) and the engine with it (also the paths through your provider's outputs into the engine), each at most 0.9 of the core multiplier | three more `ok` lines for your provider (one per synthesis variant); `PASS: all N (design, variant) pairs`; the `cdfg_engine` lines may move (they name the engine's worst path, which may lie elsewhere: your provider's paths inside it are in `pd/cdfg_timing/out/summary.md`); the `cvxif_issue_path` info lines (report only) | the other providers' lines |
 
@@ -373,13 +391,16 @@ table or a provider, run `python3 util/gen_cdfg_cfg.py` again (step 3); in every
      (the tests it runs and the CSVs they write) and of
      `verif/regress/run_autoisa_direct_ci_all.sh` (its item 3 lists the CSVs);
    - three counts in `CLAUDE.md`: the unit testbench's check count (`engine unit TB (<n>
-     checks)`; the new one is the `SUMMARY` line of stage 1 in `after.log`), the number of
+     checks)`, written there with a thousands comma; the new one is the `SUMMARY` line of
+     stage 1 in `after.log`, which prints it without one), the number of
      full-core tests (`<n> full-core tests`), and the job count of `autoisa_direct_ci_table`
-     (`(<n> jobs today)`; Limits gives the formula). That test prints no job count; count
-     its jobs in its trace:
+     (`(<n> jobs today)`). That test prints no job count; count its jobs in its trace, as in
+     step 0:
      ```bash
      grep -c '\[cdfg\] ACCEPT' verif/sim/out_autoisa_direct_ci/veri-testharness_sim/autoisa_direct_ci_table.cv32a65x.log.iss
      ```
+     It must equal `tools/cdfg_add/before_jobs.txt` plus (4^n + 8) times the number of legal
+     parameter combinations of your entry, n being the number of registers it reads (Limits).
 
    The dated tables in `pd/cdfg_timing/README.md` (Results, and the issue path per number of
    table entries) record past runs: leave them, or add a row for your entry.
@@ -391,7 +412,7 @@ table or a provider, run `python3 util/gen_cdfg_cfg.py` again (step 3); in every
    touch tools/cdfg_add/stamp
    bash verif/regress/run_autoisa_direct_ci_all.sh 2>&1 | tee tools/cdfg_add/rerun.log
    ```
-   It must pass again (4-6 minutes; the core is not rebuilt). Write the cycle counts into
+   It must pass again (the core is not rebuilt; step 0 gives the time). Write the cycle counts into
    `tools/cdfg_add/rerun_cycles.txt` (the `find` loop of step 0); they must be identical to
    `after_cycles.txt`. `cmp` each new CSV with its copy in `tools/cdfg_add/`: the CSVs are
    deterministic, so the run must rewrite them byte for byte. `git status --short results/`
@@ -428,7 +449,7 @@ table or a provider, run `python3 util/gen_cdfg_cfg.py` again (step 3); in every
    are the baseline later runs are compared with. One commit per CDFG, on your working branch,
    with a subject such as `CDFG table: add <name> (id <id>)` and a body naming the provider,
    the directed test and what the reference and latency are.
-4. Optional, about 12-14 minutes, and never while the regression runs:
+4. Optional, about 12-16 minutes, and never while the regression runs:
    `bash verif/regress/autoisa_direct_ci_phase1_diff.sh`. It runs every CV-X-IF test on the
    Phase-1 hardware and on yours, on three targets. It must pass, with your test listed as
    "ok (phase 2 only)" on the two 32-bit targets.

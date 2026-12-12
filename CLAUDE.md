@@ -93,7 +93,7 @@ make clean
 # with CSV reports, and the Phase-2 stages: provider contract self-test, CDFG
 # configuration checks, engine equivalence against the frozen Phase-1 engine, and the
 # timing check (every provider and the engine at most 0.9 of the core multiplier's
-# worst path; needs Yosys + Nangate45 in tools/). ~3 min, ~4 min when the core is rebuilt.
+# worst path; needs Yosys + Nangate45 in tools/). ~4-5 min, ~5-6 min when the core is rebuilt.
 bash verif/regress/run_autoisa_direct_ci_all.sh
 
 # CDFG table -> generated files. Edit config/cdfg/cdfg_table.yaml, never a generated file

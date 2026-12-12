@@ -15,7 +15,8 @@
 //   * 8 draws whose bit length is uniform over 0..32 on each register (a uniform
 //     32-bit value almost always has 31 or 32 bits, which would hide a CDFG
 //     whose latency or result depends on the bit length, like varmul).
-// About 400 jobs with today's three CDFGs. Values only: the latencies are checked
+// Per legal parameter combination 4^n + 8 jobs, n = the registers the CDFG reads
+// (408 jobs with the three CDFGs of Phase 2). Values only: the latencies are checked
 // by the directed tests (their CSVs against the table, util/test_gen_cdfg_cfg.py),
 // the provider contract testbench and the engine unit testbench.
 //
