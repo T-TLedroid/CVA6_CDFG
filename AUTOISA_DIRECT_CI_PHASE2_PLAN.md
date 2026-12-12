@@ -26,7 +26,7 @@
 | 10 Trace/CSV: `cdfg_id`, `job_seq` | **Done** (2026-12-10) | §4.5; decisions 16-17 in §7. Every `[cdfg]` line ends with `cdfg_id` and `job_seq`, a job number that is never reused; `*_latency.csv` has one row per job (the CSV baseline changed once, in 10b). The equivalence stage strips the two fields and checks them on their own; the differential rejoins split lines and strips them: 31/31 pairs identical, and its commit traces and events match the R.4 run. No hardware change. Evidence below |
 | 11 Unit-testbench protocol matrix for every CDFG | **Done** (2026-12-11) | §4.6 (sub-steps 11a-11e); decisions 18-20 in §7, decision 19 amended in 11b (latency modulo 2^XLEN, at most 65535 cycles). The generator also writes the testbench reference `verif/tb/cvxif_cdfg/cdfg_ref_pkg.sv` (13 generator tests, the new one compares it with Python on 34,464 vectors in Verilator). `cdfg_tb.sv` runs, for every table index, the full matrix (functional, kill queued / running / done cycle / buffered, backpressure 1/2/4/8, queue-full, commit gate, randomized), every ordered pair back to back, and a 300-job mixed stream: 3,069 checks (664 in sections 1-17, unchanged). A new CDFG needs no unit-testbench change except the checker `bind`. No hardware change; `results/` unchanged. Evidence below |
 | 12 Contract checks for every index; CV-X-IF issue checker | **Done** (2026-12-11) | §4.6 (sub-steps 12a-12c); decision 21 in §7. The contract self-test's dispatch run draws every table index, with result and latency from `cdfg_ref_pkg`, plus one `+IDX` run per table entry: 8 PASS lines, the four other statistics lines unchanged. A simulation-only checker, `core/cvxif_example/cvxif_issue_checker.sv` (`CVXIF_ISSUE_CHECK`, set by the one command and the differential), stops a test whose coprocessor accepts an instruction before the registers it reads are valid; it closes the step-R gap (the `instr_decoder.sv` guard break now fails two of the one command's tests). Differential: 31/31, traces and events identical to step 10. Evidence below |
-| 13-15 | Not started | Outlined at the end of §4.6 |
+| 13-15 | Planned (2026-12-11) | §4.7 (sub-steps 13.0-13d, 14a-14d, 15); decisions 22-24 in §7. 13 generates the remaining per-CDFG entries (macros and free ids, a C reference and one table-driven full-core C test, file-list blocks, the provider list for the scripts, the checker binds); 14 writes the "Adding a CDFG" document and validates it with a throw-away entry; 15 writes the results document |
 
 **Evidence for step 3** (the refactor is required to change nothing observable):
 - Unit testbench, unmodified: 332 checks pass and its complete output, including all 1,169 event-trace lines, is byte-identical to the Phase-1 engine's.
@@ -950,9 +950,9 @@ means `git status --short results/` prints nothing (CSVs byte-identical to the b
 | 10 | **Trace/CSV extension**: `cdfg_id` and `job_seq` in `[cdfg]` events and the `*_events.csv` / `*_latency.csv` reports; update `cdfg_events_to_csv.py` (**DONE** 2026-12-10, sub-steps 10a-10c) | `cdfg_engine.sv` (trace only), `cdfg_events_to_csv.py` (`check`, `lines`, one row per job), the equivalence and differential scripts, the new CSV baseline | Needed to tell CDFGs and reused ids apart. Planned in §4.5 (decisions 16-17). `overlap.csv` comes from the commit trace, not the events, and does not change (this row named it until 2026-12-10) |
 | 11 | **Unit TB generalization**: parameterize `cdfg_tb.sv` by config table; run the commit/kill/backpressure/queue-full matrix for **every** provider; add mixed-CDFG back-to-back queue tests (e.g. delay then demo then new) (**DONE** 2026-12-11, sub-steps 11a-11e) | `cdfg_tb.sv` sections 18-20; the generated `verif/tb/cvxif_cdfg/cdfg_ref_pkg.sv` and `test_ref_pkg_matches_eval` | Protocol checks must be provider-independent. Step 9e's monitor array `meas_lat` is written both from the `initial` block (reset to -1 at issue) and from an `always_ff`; Verilator accepts it, IEEE 1800 §9.2.2.4 does not. Move the reset into the monitor (clear on issue) in the rewrite. Planned in §4.6 (`seen`, `seen_data` and `transfer_count` have the same two writers). *Done in 11a:* each monitor variable has one writer. Sections 1-17 are unchanged (decision 20) |
 | 12 | **Provider-contract checks**: assertions/TB that a provider honors `start`/`abort`/`done`, plus a deliberately slow/variable-latency provider to prove the engine does not assume fixed latency (**DONE** 2026-12-11, sub-steps 12a-12c) | Tests; since 12a the table-driven dispatch run and `+IDX` runs of `cdfg_provider_contract_tb.sv`; since 12b `core/cvxif_example/cvxif_issue_checker.sv` | Done so far: checker, data-dependent-latency reference provider, mutation self-test (step 1); `cdfg_prov_legacy` under the same testbench and the checker on the engine-provider boundary in the unit and equivalence testbenches (step 3); `cdfg_prov_delay` / `cdfg_prov_demo` under it with checkers bound to every provider module (steps 4/5); `cdfg_dispatch` in place of `cdfg_prov_legacy`, with bound checkers in the contract testbench too (step 6); `cdfg_prov_varmul` under it with a draw over its bit lengths, the dispatch run issuing all three CDFGs, and variable latency *through the engine* in the unit testbench (step 9); every table index through the engine in the unit testbench, kills in every state included (step 11). Step 12a: every table index through the dispatcher in the contract testbench, models from the generated reference package; 12b: the CV-X-IF issue checker in the core simulation, which closes the step-R gap |
-| 13 | **Generator v1**: extend v0 to macros, C reference stubs and TB vectors | Script + docs | The per-CDFG hand edits of step 9 are listed below the table. Schema is revised once the third provider exists. The `.insn` templates (`--list`) and the `reference` / `latency` expressions these need are already in the table and tested. Step 7 adds the class-encoded macros by hand (`<mnemonic>_cls`), checked against the templates by a generator test; v1 generates them instead |
-| 14 | **Docs**: "How to add a CDFG" checklist (config entry, operand mapping, provider binding, software macro, reference model, tests); update Phase-1 docs and CLAUDE.md pointers | `AUTOISA_DIRECT_CI_ADDING_A_CDFG.md` | Walk it once with a fresh dummy CDFG to validate the doc. Start from the step-9 list below the table |
-| 15 | **Results doc**: `AUTOISA_DIRECT_CI_PHASE2_RESULTS.md` mirroring the Phase-1 results format | Report | |
+| 13 | **Generator v1**: extend v0 to macros, C reference stubs and TB vectors | Script + docs | The per-CDFG hand edits of step 9 are listed below the table. Schema is revised once the third provider exists. The `.insn` templates (`--list`) and the `reference` / `latency` expressions these need are already in the table and tested. Step 7 adds the class-encoded macros by hand (`<mnemonic>_cls`), checked against the templates by a generator test; v1 generates them instead. Planned in §4.7 (decisions 22-23): the macros and the free ids, a C reference header and one table-driven full-core C test, the file-list blocks, the provider list for the scripts, the checker binds, `SHORT`; the schema needs no revision |
+| 14 | **Docs**: "How to add a CDFG" checklist (config entry, operand mapping, provider binding, software macro, reference model, tests); update Phase-1 docs and CLAUDE.md pointers | `AUTOISA_DIRECT_CI_ADDING_A_CDFG.md` | Walk it once with a fresh dummy CDFG to validate the doc. Start from the step-9 list below the table. Planned in §4.7 (decision 24): the throw-away entry `addsh` on a local scratch branch, the document followed literally |
+| 15 | **Results doc**: `AUTOISA_DIRECT_CI_PHASE2_RESULTS.md` mirroring the Phase-1 results format | Report | Planned in §4.7: every figure from fresh runs at the final commit |
 
 **What adding a CDFG takes today** (found in step 9; input to steps 13 and 14). The table entry and
 the provider are the design work, and the generator writes `cdfg_cfg_pkg.sv` and
@@ -1777,17 +1777,179 @@ gap is closed, the hand-edit list (the contract testbench needs nothing); the co
 (`+IDX`, what a new provider needs); the design doc §5 (the issue checker); SETUP (PASS lines,
 the define) and CLAUDE.md.
 
-**Steps 13-15**, planned in detail when reached:
-- 13, generator v1: generated `_cls` macros (a header that `cvxif_macros.h` includes); a C
-  reference header from 11b's translator with a C back end (a shift helper: C leaves a shift
-  by 64 undefined), used by the randomized C tests and cross-checked like 11b; the provider
-  entries in `Flist.cva6`, `Flist.cva6_gate` and `Flist.cdfg`, `RTL=(...)` in the contract and
-  equivalence scripts and `SHORT` in `cdfg_timing.py`; an include with the checker binds for
-  the three testbenches; possibly a generated directed `.S` per CDFG.
-- 14, `AUTOISA_DIRECT_CI_ADDING_A_CDFG.md`, validated by a throw-away CDFG added on a scratch
-  branch with only that document; what is missing goes back into the document or the
-  generator.
-- 15, `AUTOISA_DIRECT_CI_PHASE2_RESULTS.md` against §9.
+**Steps 13-15**: planned in detail in §4.7.
+
+### 4.7 Steps 13-15 in detail: generator v1, the "Adding a CDFG" document, the results (planned 2026-12-11)
+
+Decisions 22-24. Checked before planning, at `55c0d0b46`:
+- **The hand-edit list below the §4 table is complete.** Every file outside the table, the
+  provider and the generated files that names `varmul` (the last CDFG added) is on it; the
+  only others are the header comment of `run_autoisa_direct_ci_all.sh` and the contract
+  script's optional standalone `legal_run varmul`. What each entry becomes:
+
+  | Hand edit today | After step 13 |
+  |---|---|
+  | `<mnemonic>_cls` macro in `cvxif_macros.h` | generated |
+  | ids 4-7 written into `cvxif_cdfg_class_illegal.S` | generated (the free ids) |
+  | provider lines in `core/Flist.cva6`, `core/Flist.cva6_gate`, `Flist.cdfg` | generated (marked blocks) |
+  | `RTL=(...)` in the contract and equivalence scripts | read from the generator at run time |
+  | `ack_bcast_<name>` mutation in the equivalence script | generated at run time |
+  | checker `bind` in three testbenches (identical text in all three) | generated include |
+  | `SHORT` entry in `cdfg_timing.py` | one prefix rule |
+  | a randomized C test per CDFG | one table-driven C test (decision 22) |
+  | `test_table_values` expected values | stays: a deliberate golden record |
+  | directed `.S` with VEC lines, its CSV step, `TESTS`, testlist, `P2ONLY32`, `DATA_DEPENDENT_TESTS` | stays; documented in step 14 |
+- **The schema needs no revision** (§4 row 13: "revised once the third provider exists"):
+  `varmul` needed only `bitlen()`, added in 9a. No entry packs two parameters yet, so the
+  `.insn` template's `(name << lsb)` form and the references' extraction of a parameter at
+  `lsb != 0` have never been exercised; step 13 adds a test for them, and step 14's
+  throw-away entry runs them through the core.
+- **The differential** swaps `core/Flist.cva6` and `core/Flist.cva6_gate` as whole files
+  (`SWAP_PATHS`, the `OUTSIDE` check), so generated blocks in them do not affect its Phase-1
+  side. The tests under `verif/tests/` are shared by both sides.
+- **The full-core tests are built** with `-nostdlib ... -lgcc` and no optimization flag
+  (`common_test_config_lgcc`); `.S` tests go through cpp (`cvxif_macros.h` is
+  `#include`d). A generated header must therefore not start comment lines with `#` followed
+  by table text (`# if ...` would be a directive).
+- **Verilator 5.008** (steps 11-12): a bound module's type parameter is not resolved inside a
+  `bind` (widths only), and an unread `$urandom` draw is removed, which changes every other
+  random stream of the contract testbench. Neither changes here: the binds keep their text.
+
+**Outcome.** A new CDFG needs its table entry, its provider, the generator run, its golden
+values in `test_table_values`, and a directed test with its CSV. Step 14 shows it by adding a
+throw-away entry with only the new document; step 15 reports Phase 2 against §9.
+
+Rules for every sub-step: one commit, on `phase2-step-a-cleanup`; the one command green;
+`git status --short results/` empty; the existing full-core tests keep their cycle and
+`ACCEPT` counts; sections 1-17 of the unit testbench unchanged (decision 20); frozen
+references never edited; the differential never alongside the one command.
+
+**13.0** This section and decisions 22-24 (commit); the CLAUDE.md sentence on the two rs3
+guard breaks corrected (the coprocessor's CDFG guard was tried on `cvxif_cdfg_rs3_raw` only).
+Before the first code edit, baselines into `tools/step13_baseline/`: the one command's log,
+the unit output and its event trace, the contract and equivalence lines, the timing summary,
+the per-test cycle and `ACCEPT` counts with a script that compares a run against them, the
+generator-test notes, and the `.text` bytes of the linked full-core tests and of every
+`cv_xif/*.S` assembled on its own.
+
+**13a** Generated assembler macros and free ids.
+- `util/gen_cdfg_cfg.py`: `insn_template()` takes an argument prefix, so the macro body is the
+  `--list` template with `\`-prefixed arguments (one source). New output `--macros-out`,
+  default `verif/tests/custom/cv_xif/cvxif_cdfg_macros.h`: per CDFG `.macro <mnemonic>_cls rd,
+  <operand registers in table order>, <parameter names>` (the argument convention
+  `test_class_macros_assemble` already uses) with its `.insn` line; `CDFG_FREE_IDS` (the
+  configurable ids the table does not use, today `0x4, 0x5, 0x6, 0x7`) and
+  `CDFG_NB_FREE_IDS`. Comments are `//` only.
+- `cvxif_macros.h`: the hand-written class macros are replaced by `#include
+  "cvxif_cdfg_macros.h"`; the legacy macros stay. `cvxif_cdfg_class_illegal.S`: cases 1-4
+  become `.irp id, CDFG_FREE_IDS` with a `.set` case counter, under `#if CDFG_NB_FREE_IDS >
+  0`; cases 5-7 unchanged. The table's header comment (`mnemonic`) is updated.
+- Generator tests: `test_generated_file_is_current` covers the header (stale, missing);
+  `test_class_macros_assemble` now checks the generated macros; new `test_packed_params`: a
+  synthetic table (the committed one plus a CDFG at id 4 with two parameters, one at
+  `lsb != 0`) whose macros, rendered into a temporary directory, assemble to the right
+  encoding for every parameter combination, and whose SV reference extracts the parameters as
+  `eval_expr` does (Verilator, as in 11b). 14 generator tests.
+- Gate: the `.text` bytes of every `cv_xif/*.S` and of the linked tests identical to the
+  baseline (this covers the `.irp` rewrite); `--check` clean; the one command green.
+- One-off break: the template packs the second parameter one bit too high; `test_packed_params`
+  must fail and `test_class_macros_assemble` pass (the new test adds coverage).
+
+**13b** C reference header and the table-driven C test (decision 22).
+- `c_expr(text, names)`, the C counterpart of `sv_expr`: native `cdfg_reg_t` arithmetic
+  (`uint32_t` or `uint64_t` by `CDFG_XLEN`, default `__riscv_xlen`), a cast after every
+  operation, `cdfg_shl()` / `cdfg_shr()` giving 0 for a shift of `CDFG_XLEN` or more (C leaves
+  it undefined), `cdfg_bitlen()` as a loop, constants as `(cdfg_reg_t)0x...ULL` of the value
+  modulo 2^64, unsigned comparisons, `?:`. Modulo 2^XLEN, as decision 19 requires.
+- New output `--c-out`, default `verif/tests/custom/cv_xif/cvxif_cdfg_ref.h`: the API of
+  `cdfg_ref_pkg` without its `xlen` argument (`CDFG_NB`, `CDFG_IDX_<NAME>`,
+  `cdfg_ref_result()`, `cdfg_ref_latency()`, `cdfg_nb_param_vals()`, `cdfg_param_val()`,
+  `cdfg_name()`), and under `#ifdef __riscv` `cdfg_exec(idx, k, rs1, rs2, rs3)`: one `asm
+  volatile(".insn r NMADD, ...")` per legal parameter value (the parameter must be a literal).
+- New test `verif/tests/custom/cv_xif/autoisa_direct_ci_table.c`: for every index and legal
+  parameter value, the corner operands {0, 1, all-ones, top bit} on the registers it reads (all
+  combinations) and 8 draws with a bit length uniform over 0..32; `cdfg_exec()` against
+  `cdfg_ref_result()`; exit 0 or 100 + failures. About 400 jobs today. Listed in
+  `testlist_cvxif.yaml`, `TESTS` (12 full-core tests), `P2ONLY32`, and the header of
+  `run_autoisa_direct_ci_all.sh`. It writes no CSV.
+- Generator tests: `test_generated_file_is_current` covers the header; new
+  `test_c_ref_matches_eval` compiles it with the host `cc` at XLEN 32 and 64 and compares it
+  with `eval_expr` on the vectors of `test_ref_pkg_matches_eval` (the builder moves into a
+  helper with its draw order kept, so that test's note does not change) plus `SYNTHETIC`
+  through `c_expr`; `test_packed_params` gains the C side. 15 generator tests; the host `cc`
+  becomes a stage-4 requirement.
+- Gate: 12/12 `SUCCESS`; the 11 other tests keep their cycles and `ACCEPT` counts; the CSVs
+  identical; the new test's cycle count recorded; `--check` clean.
+- One-off breaks: `c_expr` emitting a plain `<<` must fail `test_c_ref_matches_eval`;
+  `cdfg_prov_demo` wrong at `lat_sel` 3 must fail `autoisa_direct_ci_table` through the core.
+
+**13c** File-list blocks, the provider list, the bind include, `SHORT` (decision 23).
+- The provider lines of `core/Flist.cva6`, `core/Flist.cva6_gate` and
+  `verif/tb/cvxif_cdfg/Flist.cdfg` sit between a begin and an end marker, in each file's own
+  comment style and path prefix (`${CVA6_REPO_DIR}/core/...`, `core/...`). The generator
+  rewrites only the lines between them; a missing or repeated marker is an error; `--check`
+  covers the blocks.
+- `--providers` prints `idx name provider path` per table entry. The contract and equivalence
+  scripts build their RTL lists from it (each provider once). The equivalence mutation list
+  becomes the static mutations up to `start_route`, one generated `ack_bcast_<name>` per entry,
+  and the static mutations from `trace_done` on, so its 31 lines stay byte-identical.
+  `late_done_*` stay written by hand (they break one provider's internals).
+- New output `--binds-out`, default `verif/tb/cvxif_cdfg/cdfg_prov_binds.svh`: one `bind` per
+  provider module (not per entry), today's text exactly (`i_contract_chk`,
+  `NAME("<provider>")`, which the mutations match). The three testbenches include it. First
+  check that Verilator 5.008 finds an include next to the including file; otherwise the three
+  builds get `-I`.
+- `cdfg_timing.py`: the three provider entries of `SHORT` become one rule,
+  `i_cdfg_engine.i_provider.i_bank.i_` to nothing, before the `i_cdfg_engine.` rule. Expected
+  and recorded: `demo.` reads `cdfg_demo.` in the stage-6 output and
+  `pd/cdfg_timing/README.md`.
+- Generator tests: `test_generated_file_is_current` covers the bind include, a corrupted block
+  and a missing marker. Still 15.
+- Gate: the file lists' `git diff` shows only the marker lines; the unit output (3,069 checks,
+  subtotal 664, event trace), the contract lines (8 PASS, 8 mutations) and the equivalence
+  lines identical; timing figures identical (names aside); the one command green. Then,
+  committed and alone, the differential: 31/31, identical to
+  `tools/step10_baseline/phase1_diff_10c` apart from the new Phase-2-only test.
+
+**13d** Documents: §0 row 13 with evidence, §4 row 13, the hand-edit list cut to what remains
+(the input to step 14); CLAUDE.md (the generated files, 12 tests, 15 generator tests,
+`--providers`); SETUP (stage 2, the host `cc` in stage 4); design doc §8; contract doc §7 (the
+bind include); the timing README (the short names).
+
+**14** `AUTOISA_DIRECT_CI_ADDING_A_CDFG.md`, validated (decision 24).
+- **14a** The document, for an engineer who knows SystemVerilog and RISC-V but not this
+  project: prerequisites; numbered steps (table entry; provider, with contract C1-C6 and how
+  latency is counted; generator; golden values; directed test with VEC lines and its CSV step,
+  `TESTS`, testlist, `P2ONLY32`, `DATA_DEPENDENT_TESTS`; the one command; committing the new
+  CSV baseline); what each stage checks for the new entry and which counts change and which
+  must not; the limits (7 ids, 2 parameter bits with rs3, `status_width` 0, FPU targets, latency
+  1..65535, timing at most 0.9 of the multiplier); troubleshooting. It leads with the rule that
+  a CDFG with parameters or a data-dependent latency needs a directed test and its CSV
+  (`test_latency_matches_measured_csv`, `test_data_dependent_latency_matches_measured_csv`).
+  CLAUDE.md points to it. Commit.
+- **14b** The walk, on a local branch `scratch/step14-walk` from the 14a commit, in the main
+  checkout: a throw-away entry `addsh` (id 4, `cdfg_prov_addsh`, rs1 and rs2, parameters `sh`
+  and `dly` of 2 bits each, `reference: "(a + b) << sh"`, `latency: "1 + (dly << 1)"`,
+  `status_width: 0`), chosen for what no entry reaches today: id 4 (the illegal-id test), two
+  packed parameters, a latency set by a parameter. The document's steps are followed
+  literally; every action it did not prescribe is logged as a document defect. Expected: the
+  one command green with the new index in every stage (unit matrix, `+IDX=3`,
+  `ack_bcast_addsh`, a timing pair, free ids 5-7, the table C test with packed parameters
+  through the core). Diff, log and defects into `tools/step14_walk/`; then back to
+  `phase2-step-a-cleanup`, the branch deleted, and the next one command checked to have
+  rebuilt (3 CDFGs, 12 tests).
+- **14c** The defects fixed on `phase2-step-a-cleanup` (document, generator, scripts), each
+  gated by the one command; the changed steps walked again if the fixes are substantial.
+- **14d** Documents: §0 row 14 with evidence, the §9 box, pointers from the Phase-1 documents
+  and CLAUDE.md.
+
+**15** `AUTOISA_DIRECT_CI_PHASE2_RESULTS.md`, in the form of the Phase-1 results: status and
+the one command per stage; latencies through the core; the differential; each §9 criterion
+with its evidence (command, figures, file); the files Phase 2 added or changed; known limits
+and follow-on work (the NMADD class and FPU targets, 7 ids, `status_width` unexercised, the
+equivalence stage drives only the Phase-1 CDFGs, decision 15 departs from upstream, the limits
+of the timing method). All figures from fresh runs at the final commit (the one command, then
+the differential alone), none copied from §0. The last §9 box; §0 row 15; CLAUDE.md.
 
 ## 5. Second ("structurally different") CDFG candidates
 
@@ -1896,6 +2058,9 @@ The existing demo is a fixed 3-stage mul/add/xor graph. The new CDFG should diff
 | 19 | Latency arithmetic (decided 2026-12-11, *amended in 11b the same day*) | **Modulo 2^XLEN, the register arithmetic of `reference`** (*first decided as modulo 2^64*) | `eval_latency(c, env, xlen)` replaces the three call sites that evaluated `latency` unwrapped or at `xlen=32`; the SV package (and the C header of step 13) compute the same. With `xlen` set, `eval_expr` returns 0 for a shift by `xlen` or more instead of raising, as SV does. No current value changes: every latency in the table is below 64 and no expression negates or overflows. *Amended in 11b:* a data-dependent latency is computed by the provider from XLEN-bit registers, so `bitlen(~b)` or `bitlen(a + b)` evaluated at 64 bits would describe other hardware; the existing data-dependent check already used `xlen=32`. Because a wrapped negative latency is a large number, the validator now requires 1..65535 cycles (`MAX_LATENCY`) for every legal parameter value with the operands at 0, 1 and all-ones, at XLEN 32 and 64 (new negative case: `lat_sel - 1`). |
 | 20 | The existing unit-testbench sections (decided 2026-12-11) | **Sections 1-17 stay as they are; the table-driven matrix is appended** | They are the Phase-1 evidence (§9, at least 332 unit checks). Through steps 11-12 their 664 checks and their event trace (the build with `CDFG_EVENT_TRACE`, 1,757 lines) stay identical, which is the regression check for every sub-step. Their per-CDFG cases overlap the new matrix; that is accepted. Rejected: rewriting them on the matrix. |
 | 21 | The step-R coverage gap (decided 2026-12-11, optional sub-step 12b) | **A simulation-only CV-X-IF issue checker in the core build, behind `CVXIF_ISSUE_CHECK`** | A new file in `core/cvxif_example/`, entirely inside the `ifdef`, bound to the coprocessor; enabled by the one command and the differential. It fails on an accepted instruction that reads a register whose `rs_valid` is low, which the `instr_decoder.sv` guard break of R.4 does on cv32a65x. The only step-11/12 change under `core/`; dropping it leaves the rest unchanged. *As built (12b): listed in `core/Flist.cva6` (the Makefile glob the plan relied on is unused); the guard break fails `cvxif_cdfg_rs3_raw` and `cvxif_add_rs3_rtype`, not `cvxif_full`.* |
+| 22 | Randomized full-core coverage of a new CDFG (decided 2026-12-11, step 13b) | **One table-driven C test, `autoisa_direct_ci_table.c`, against a C reference generated from the table** | Every table index and every legal parameter value through the core, results against `cvxif_cdfg_ref.h` (the `reference` expressions in C, modulo 2^XLEN as decision 19 requires, cross-checked with `eval_expr` at XLEN 32 and 64 with the host compiler). The one command goes from 11 to 12 full-core tests; the test writes no CSV; it is Phase-2-only in the differential and runs on 32-bit targets only (decision 12). The existing C tests are not touched, so their binaries and cycle counts stay. Rejected: a randomized C test per CDFG (the hand edit of step 9); a C header that no test runs. |
+| 23 | How generated text reaches hand-written files (decided 2026-12-11, step 13) | **Whole generated files where possible; marked blocks only in the three file lists; the scripts ask the generator** | Generated files: `cvxif_cdfg_macros.h` (included by `cvxif_macros.h`), `cvxif_cdfg_ref.h`, `cdfg_prov_binds.svh` (included by the three testbenches). In `core/Flist.cva6`, `core/Flist.cva6_gate` and `Flist.cdfg` the generator rewrites only the lines between two markers, and `--check` compares them. The contract and equivalence scripts read the providers from `gen_cdfg_cfg.py --providers` at run time and generate the `ack_bcast_<name>` mutations from it. `SHORT` becomes one prefix rule. Rejected: a generated file list nested with `-f` in `Flist.cva6` (not every consumer of an upstream file list handles nesting); generated script text. |
+| 24 | How the "Adding a CDFG" document is validated (decided 2026-12-11, step 14) | **The document is committed first, then followed literally on a local scratch branch to add a throw-away CDFG; every action it does not prescribe is a document defect** | The branch lives in the main checkout (a worktree lacks the untracked `tools/` and `.venv`), is never merged, and is deleted afterwards; the defects are fixed on `phase2-step-a-cleanup`, each gated by the one command. The throw-away entry (`addsh`, id 4, two packed parameters, a latency set by a parameter) reaches paths no committed entry reaches. A walk by a fresh agent is an option the user may choose. |
 
 ### 7.1 Class encoding and bit budget (settled in step 2)
 

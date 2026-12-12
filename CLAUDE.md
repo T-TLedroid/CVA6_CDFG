@@ -138,8 +138,10 @@ risk 6. Since step 12b the one command and the differential build with
 (listed in `core/Flist.cva6`, empty without the define) to the coprocessor. It stops a test
 whose coprocessor accepts an instruction before the registers it reads are valid: "CVXIF ISSUE
 VIOLATION" in `<test>.cv32a65x.log.iss`, shown by the one command as "(no marker)". With it,
-an rs3 guard set back to `== 3` fails `cvxif_cdfg_rs3_raw` and `cvxif_add_rs3_rtype`; before,
-the `instr_decoder.sv` one passed every test.
+the `instr_decoder.sv` rs3 guard set back to `== 3` fails `cvxif_cdfg_rs3_raw` and
+`cvxif_add_rs3_rtype` (before, it passed every test), and the coprocessor's CDFG guard set
+back fails `cvxif_cdfg_rs3_raw` (the only test tried; `cvxif_add_rs3_rtype` runs on the ALU
+path).
 
 The one regression command must stay green after every change to `core/cvxif_example/`, and
 `results/autoisa_direct_ci/*.csv` must stay byte-identical (`git status --short results/`)
