@@ -1,3 +1,6 @@
+// Copyright 2026 Man To Tam
+// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0
+//
 // AutoISA Direct-CI Phase 2 -- reference CDFG provider.
 //
 // Minimal provider that follows AUTOISA_DIRECT_CI_PROVIDER_CONTRACT.md. It is the

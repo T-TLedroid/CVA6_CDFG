@@ -1,3 +1,6 @@
+// Copyright 2026 Man To Tam
+// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0
+//
 // AutoISA Direct-CI Phase 2 -- lockstep equivalence of the refactored engine
 // against the frozen Phase-1 engine.
 //

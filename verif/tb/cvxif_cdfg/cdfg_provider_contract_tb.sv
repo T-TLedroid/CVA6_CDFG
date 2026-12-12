@@ -1,3 +1,6 @@
+// Copyright 2026 Man To Tam
+// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0
+//
 // AutoISA Direct-CI Phase 2 -- provider contract self-test.
 //
 // Drives one provider with a randomized, protocol-legal engine model (late

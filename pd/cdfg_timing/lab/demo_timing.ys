@@ -1,3 +1,6 @@
+# Copyright 2026 Man To Tam
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0
+#
 # pd/cdfg_timing/yosys_synth_guide.md steps 1-5 as one script.
 # Run from the repo root: yosys -q -l pd/cdfg_timing/lab/demo_timing.log pd/cdfg_timing/lab/demo_timing.ys
 

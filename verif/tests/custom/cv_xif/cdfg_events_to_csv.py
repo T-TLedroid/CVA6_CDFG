@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Copyright 2026 Man To Tam
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0
+#
 """
 cdfg_events_to_csv.py -- AutoISA Direct-CI report generator (Task 6).
 

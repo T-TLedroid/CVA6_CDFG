@@ -1,4 +1,5 @@
-// Copyright 2024 CVA6 Cycle Count Test for CVXIF
+// Copyright 2026 Man To Tam
+// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0
 //
 // Test to measure the number of cycles each CVXIF custom instruction takes
 // to complete. Uses the mcycle CSR to measure cycle counts.

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright 2026 Man To Tam
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0
 #
 # autoisa_direct_ci_equiv.sh -- lockstep equivalence of the refactored CDFG
 # engine (core/cvxif_example/cdfg_engine.sv + its provider) against the frozen

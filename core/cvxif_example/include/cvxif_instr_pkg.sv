@@ -6,6 +6,8 @@
 // You may obtain a copy of the License at https://solderpad.org/licenses/
 //
 // Original Author: Guillaume Chauvon (guillaume.chauvon@thalesgroup.com)
+//
+// Modified 2026 by Man To Tam: MAC, DELAY and CDFG_DEMO opcodes and the cus_mac decode entry.
 
 
 

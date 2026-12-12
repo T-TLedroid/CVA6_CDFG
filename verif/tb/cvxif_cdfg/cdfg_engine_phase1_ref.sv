@@ -2,23 +2,23 @@
 //
 // Verbatim copy of core/cvxif_example/cdfg_engine.sv as it was at the end of
 // AutoISA Direct-CI Phase 1 (commit a104e4f6a), i.e. before the Phase-2 refactor
-// that moved the datapath behind the provider contract. Only two things differ
-// from that file: the module name (cdfg_engine_phase1_ref) and the event-trace
-// prefix ("[cdfg-ref]" instead of "[cdfg]").
+// that moved the datapath behind the provider contract. Only two things in the
+// code differ from that file: the module name (cdfg_engine_phase1_ref) and the
+// event-trace prefix ("[cdfg-ref]" instead of "[cdfg]"). The copyright lines
+// below were corrected in 2026 (the original named the wrong holder and author)
+// with the owner's approval; the code is unchanged.
 //
 // It is the golden model of cdfg_engine_equiv_tb.sv, which runs it in lockstep
 // with the refactored engine and requires identical outputs and identical event
 // traces every cycle. Retire it when Phase 2 deliberately changes engine
 // behaviour (see AUTOISA_DIRECT_CI_PHASE2_PLAN.md).
 //
-// Copyright 2024 Thales DIS France SAS
+// Copyright 2026 Man To Tam
 //
 // Licensed under the Solderpad Hardware Licence, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
 // SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0
 // You may obtain a copy of the License at https://solderpad.org/licenses/
-//
-// Original Author: Guillaume Chauvon
 //
 // CDFG execution engine for the CV-X-IF example coprocessor.
 //

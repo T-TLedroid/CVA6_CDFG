@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright 2026 Man To Tam
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0
 #
 # run_autoisa_direct_ci_all.sh -- the one documented command for AutoISA
 # Direct-CI verification: the Phase-1 checks (AUTOISA_DIRECT_CI_TUTORIAL.md §13

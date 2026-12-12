@@ -1,3 +1,6 @@
+// Copyright 2026 Man To Tam
+// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0
+//
 // Frontend-bandwidth probe: compare 4-byte `add`, 2-byte `c.add` (real op),
 // and 2-byte `c.nop`, 64 copies each. If c.add ~= add -> execute/commit bound.
 // If c.add ~= c.nop -> frontend (instruction size) bound.

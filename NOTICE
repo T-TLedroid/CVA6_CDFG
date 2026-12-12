@@ -1,0 +1,17 @@
+AutoISA Direct-CI work on CVA6
+Copyright 2026 Man To Tam
+
+This repository is a modified copy of CVA6 (https://github.com/openhwfoundation/cva6),
+taken at upstream commit d1b0237f8 (2026-06-29).
+
+CVA6 files keep their original copyright and licence notices: see LICENSE,
+LICENSE.Berkeley, LICENSE.SiFive and the header of each file. Each CVA6 file changed
+for this work carries a line "Modified 2026 by Man To Tam: <what changed>".
+
+The files added to CVA6 for this work are Copyright 2026 Man To Tam and, unless a file
+says otherwise, are licensed like the CVA6 files they extend: under the Solderpad
+Hardware License v2.0, an extension of the Apache License 2.0
+(SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0; https://solderpad.org/licenses/SHL-2.0/).
+They are the files that "git diff --name-only --diff-filter=A d1b0237f8 HEAD" lists,
+including those without a header of their own, such as the documents (*.md), the
+results (results/autoisa_direct_ci/*.csv) and the synthesis lab inputs.

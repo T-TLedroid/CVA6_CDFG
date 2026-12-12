@@ -16,6 +16,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0
 //
+// Modified 2026 by Man To Tam: adds the AutoISA Direct-CI CDFG engine, providers and checker.
 ///////////////////////////////////////////////////////////////////////////////
 //
 // Manifest for the CVA6 CORE RTL model.

@@ -1,3 +1,6 @@
+# Copyright 2026 Man To Tam
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0
+#
 # Minimal fileset for the cdfg_engine unit testbench.
 # Paths are relative to the repo root (run.sh cds there).
 # The incdir is for cdfg_prov_binds.svh, which the testbenches include.

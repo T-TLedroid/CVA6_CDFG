@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright 2026 Man To Tam
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0
 #
 # autoisa_direct_ci_phase1_diff.sh -- Phase-2 step 8 regression gate
 # (AUTOISA_DIRECT_CI_PHASE2_PLAN.md §4.2).
@@ -150,6 +152,16 @@ fi
 OUTSIDE=$(git diff --name-only "$REF" -- core corev_apu common vendor Makefile \
             verilator_config.vlt verif/sim verif/core-v-verif |
           grep -vE '^(core/cvxif_example/|core/Flist\.cva6$|core/Flist\.cva6_gate$)')
+# A file whose only differences from $REF are licence change notices ("// Modified <year> by
+# <holder>: ...", clause 4(b) of the Solderpad licence), empty comment lines or blank lines
+# has the same RTL, so it does not count. Any other change, other comments included, does.
+notice_only() {
+  local d
+  d=$(git diff -U0 "$REF" -- "$1" | grep -E '^[-+]' | grep -vE '^(\+\+\+ (b/|/dev/null)|--- (a/|/dev/null))' || true)
+  [ -n "$d" ] || return 1
+  ! grep -qvE '^[-+]((//|#) Modified [0-9]{4} by [^:]+: .*|(//|#)|[[:space:]]*)$' <<<"$d"
+}
+OUTSIDE=$(for f in $OUTSIDE; do notice_only "$f" || echo "$f"; done)
 if [ -n "$OUTSIDE" ]; then
   echo "$P Error: hardware or simulation inputs outside the swapped paths differ from $REF,"
   echo "$P so swapping core/cvxif_example and the file lists would not reproduce its RTL:"

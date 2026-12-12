@@ -6,6 +6,8 @@
 // You may obtain a copy of the License at https://solderpad.org/licenses/
 //
 // Original Author: Guillaume Chauvon
+//
+// Modified 2026 by Man To Tam: AutoISA Direct-CI CDFG engine path; issue held during cus_mac.
 
 module cvxif_example_coprocessor
   import cvxif_instr_pkg::*;

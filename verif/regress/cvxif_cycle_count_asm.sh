@@ -1,4 +1,7 @@
 #!/bin/bash
+# Copyright 2026 Man To Tam
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0
+#
 # CVXIF Cycle Count Test Runner
 # Tests CVXIF coprocessor and measures cycles per instruction
 

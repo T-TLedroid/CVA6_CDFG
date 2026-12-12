@@ -6,6 +6,8 @@
 // You may obtain a copy of the License at https://solderpad.org/licenses/
 //
 // Original Author: Guillaume Chauvon
+//
+// Modified 2026 by Man To Tam: the rs3 guard tests NrRgprPorts >= 3.
 
 module instr_decoder #(
     parameter type               copro_issue_resp_t          = logic,

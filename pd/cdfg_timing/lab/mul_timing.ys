@@ -1,3 +1,6 @@
+# Copyright 2026 Man To Tam
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0
+#
 # Exercise for pd/cdfg_timing/yosys_synth_guide.md: time mul_test.sv (a*b alone).
 # Run from the repo root: yosys -q pd/cdfg_timing/lab/mul_timing.ys
 plugin -i slang

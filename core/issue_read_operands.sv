@@ -12,6 +12,8 @@
 // Date: 08.04.2017
 // Description: Issues instruction from the scoreboard and fetches the operands
 //              This also includes all the forwarding logic
+//
+// Modified 2026 by Man To Tam: rs3 is an XLEN operand when NrRgprPorts / NrIssuePorts == 3.
 
 
 module issue_read_operands

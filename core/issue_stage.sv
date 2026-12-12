@@ -12,6 +12,8 @@
 // Date: 21.05.2017
 // Description: Issue stage dispatches instructions to the FUs and keeps track of them
 //              in a scoreboard like data-structure.
+//
+// Modified 2026 by Man To Tam: rs3_len_t is XLEN wide when NrRgprPorts / NrIssuePorts == 3.
 
 
 module issue_stage

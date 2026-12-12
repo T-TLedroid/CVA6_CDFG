@@ -6,6 +6,8 @@
 // You may obtain a copy of the License at https://solderpad.org/licenses/
 //
 // Original Author: Guillaume Chauvon
+//
+// Modified 2026 by Man To Tam: rs3 is read when NrRgprPorts >= 3; two-stage cus_mac (busy_o).
 
 module copro_alu
   import cvxif_instr_pkg::*;

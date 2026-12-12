@@ -1,3 +1,6 @@
+# Copyright 2026 Man To Tam
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0
+#
 # Exercise for pd/cdfg_timing/yosys_synth_guide.md: time mac_test.sv (a*b + c in one stage).
 # Run from the repo root: yosys -q pd/cdfg_timing/lab/mac_timing.ys
 plugin -i slang

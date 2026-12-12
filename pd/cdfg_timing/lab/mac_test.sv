@@ -1,3 +1,4 @@
+// Copyright 2026 Man To Tam
 // SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0
 //
 // Exercise for yosys_synth_guide.md: a multiply and an add chained in ONE

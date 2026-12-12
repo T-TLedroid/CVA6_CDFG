@@ -1,3 +1,6 @@
+// Copyright 2026 Man To Tam
+// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0
+//
 // Diagnostic: map cycles(N) for back-to-back `add` to find the per-instruction
 // throughput and any startup cost. Run veri-testharness only; read deltas from
 // the commit trace (results at 0x80007000).

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright 2026 Man To Tam
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0
 #
 # autoisa_direct_ci_timing.sh -- do the CDFG providers still fit in one cycle?
 #

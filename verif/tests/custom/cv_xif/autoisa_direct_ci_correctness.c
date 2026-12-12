@@ -1,4 +1,5 @@
-// See LICENSE for license details.
+// Copyright 2026 Man To Tam
+// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0
 //
 // autoisa_direct_ci_correctness.c
 //

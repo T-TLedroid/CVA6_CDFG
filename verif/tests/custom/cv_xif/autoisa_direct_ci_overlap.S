@@ -1,7 +1,7 @@
 # See LICENSE for license details.
 
 #*****************************************************************************
-# Copyright 2026 Thales DIS France SAS
+# Copyright 2026 Man To Tam
 #
 # Directed timing + correctness test for Direct-CI overlap / distance-to-
 # consumer (AUTOISA_DIRECT_CI_TUTORIAL.md §11.2 / §11.3 / §11.4). Uses

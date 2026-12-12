@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright 2026 Man To Tam
 # SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0
 """Tests for util/gen_cdfg_cfg.py and config/cdfg/cdfg_table.yaml.
 

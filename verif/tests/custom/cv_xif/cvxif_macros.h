@@ -7,6 +7,8 @@
 //
 // Original Author: Zineb EL KACIMI (zineb.el-kacimi@external.thalesgroup.com)
 // Contributor : Guillaume Chauvon
+//
+// Modified 2026 by Man To Tam: cus_mac, cus_delay and cus_cdfg_demo; includes cvxif_cdfg_macros.h.
 
 # Add user macros, routines in this file
 

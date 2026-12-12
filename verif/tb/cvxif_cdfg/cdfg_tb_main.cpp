@@ -1,3 +1,6 @@
+// Copyright 2026 Man To Tam
+// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0
+//
 // C++ main for the cdfg_engine unit testbench. Drives clk and rst_n; the test
 // sequence (stimulus + checks) lives in SystemVerilog initial blocks in
 // cdfg_tb.sv, sequenced with @(posedge clk) under Verilator --timing.

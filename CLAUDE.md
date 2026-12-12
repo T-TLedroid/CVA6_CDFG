@@ -165,7 +165,9 @@ it writes (`check`); stage 2 fails if a report cannot be made.
 stage compares against (it strips the two fields, which the frozen engine cannot print, and
 checks them on their own; decision 17), and
 `verif/tb/cvxif_cdfg/cdfg_phase1_decode_ref_pkg.sv` the frozen Phase-1 decode table the
-configuration checks compare the legacy aliases against; never edit either. Since Phase 2
+configuration checks compare the legacy aliases against; never edit either (the engine copy's
+header comment, which named the wrong copyright holder and author, was corrected on 2026-12-12
+with the owner's approval; its code is unchanged). Since Phase 2
 step 3 the engine (`cdfg_engine.sv`) holds no datapath: computation lives in providers
 (`cdfg_prov_*.sv`) behind the provider contract. Since step 6 the engine carries the CDFG
 table index from `cdfg_decode()`, and `cdfg_dispatch.sv` starts the provider at that index
@@ -200,7 +202,7 @@ entry; there too a new CDFG needs nothing. Since step 13b the full-core test
 (408 jobs today) against the generated C reference `cvxif_cdfg_ref.h`.
 Documents:
 
-- `AUTOISA_DIRECT_CI_TUTORIAL.md` (spec), `AUTOISA_DIRECT_CI_DESIGN.md`, `AUTOISA_DIRECT_CI_RESULTS.md` — Phase 1
+- `AUTOISA_DIRECT_CI_TUTORIAL.md` (spec; instructor-provided, local only, see below), `AUTOISA_DIRECT_CI_DESIGN.md`, `AUTOISA_DIRECT_CI_RESULTS.md` — Phase 1
 - `AUTOISA_DIRECT_CI_PHASE2_PLAN.md` — Phase 2 plan and current status (configuration-driven CDFG providers)
 - `AUTOISA_DIRECT_CI_PHASE2_RESULTS.md` — Phase 2 results: every stage's figures, the differential, each exit criterion with its evidence, limits and follow-on work
 - `AUTOISA_DIRECT_CI_PROVIDER_CONTRACT.md` — engine/provider interface rules C1-C6
@@ -208,6 +210,18 @@ Documents:
 - `AUTOISA_DIRECT_CI_SETUP.md` — local tool environment
 - `pd/cdfg_timing/README.md` — does a provider fit in one cycle: method, latest results, limits, the regression check and what to do when it fails
 - `pd/cdfg_timing/yosys_synth_guide.md` — hands-on Yosys synthesis and timing tutorial (practice files in `pd/cdfg_timing/lab/`)
+
+Instructor-provided documents: `AUTOISA_DIRECT_CI_TUTORIAL.md`, `autoisa-direct-ci-integration.md`
+and `AutoISA_Direct_CI_CDFG_Configuration_Plan.md` are the instructor's working instructions and
+must not be published. They are untracked and ignored through `.git/info/exclude` (local only),
+with a lasting copy in `/home/user/cva6_UROP_instructor_docs/`; never `git add` or push them.
+Checking out a commit that still tracks them (older `master`, the `phase2-*` branches) and coming
+back deletes the working copies: restore them from that folder.
+
+Copyright: a new file gets `Copyright 2026 Man To Tam` and
+`SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0` (the generator writes both into its outputs); a
+changed CVA6 file gets one `Modified <year> by Man To Tam: <what changed>` line under its original,
+untouched notices (the Phase-1 differential's precondition ignores such lines). See `NOTICE`.
 
 ## Environment Variables
 

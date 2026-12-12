@@ -7,6 +7,7 @@
 #
 # Original Author: Jean-Roch COULON - Thales
 #
+# Modified 2026 by Man To Tam: adds the AutoISA Direct-CI CDFG engine and providers.
 
 +incdir+${CVA6_REPO_DIR}/core/include/
 +incdir+${CVA6_REPO_DIR}/vendor/pulp-platform/common_cells/include/

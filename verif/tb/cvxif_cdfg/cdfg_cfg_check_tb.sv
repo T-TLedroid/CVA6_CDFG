@@ -1,3 +1,6 @@
+// Copyright 2026 Man To Tam
+// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0
+//
 // AutoISA Direct-CI Phase 2 -- consistency check of the generated CDFG
 // configuration package (cdfg_cfg_pkg, from config/cdfg/cdfg_table.yaml).
 //

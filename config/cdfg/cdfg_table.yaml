@@ -1,3 +1,6 @@
+# Copyright 2026 Man To Tam
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0
+#
 # AutoISA Direct-CI -- CDFG configuration table (Phase 2, schema version 1).
 #
 # Source of truth for every CDFG the Direct-CI engine can execute. The generator

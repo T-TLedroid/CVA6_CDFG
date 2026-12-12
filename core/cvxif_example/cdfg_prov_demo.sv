@@ -1,3 +1,4 @@
+// Copyright 2026 Man To Tam
 // SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0
 //
 // CDFG provider for cus_cdfg_demo (cdfg_id 2 in config/cdfg/cdfg_table.yaml): a

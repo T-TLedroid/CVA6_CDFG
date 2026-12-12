@@ -1,3 +1,6 @@
+// Copyright 2026 Man To Tam
+// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0
+//
 `timescale 1ns/1ps
 //
 // cdfg_tb — module-level testbench for cdfg_engine (WS1b).

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright 2026 Man To Tam
 # SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0
 """Generate the AutoISA Direct-CI CDFG configuration package and provider bank.
 
@@ -625,6 +626,7 @@ def render_sv(table, yaml_rel="config/cdfg/cdfg_table.yaml"):
     out = []
     w = out.append
 
+    w("// Copyright 2026 Man To Tam")
     w("// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0")
     w("//")
     w("// GENERATED FILE -- DO NOT EDIT.")
@@ -760,6 +762,7 @@ def render_bank(table, yaml_rel="config/cdfg/cdfg_table.yaml"):
     cdfgs = table["cdfgs"]
     out = []
     w = out.append
+    w("// Copyright 2026 Man To Tam")
     w("// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0")
     w("//")
     w("// GENERATED FILE -- DO NOT EDIT.")
@@ -849,6 +852,7 @@ def render_ref(table, yaml_rel="config/cdfg/cdfg_table.yaml"):
         w("    endcase")
         w("  endfunction")
 
+    w("// Copyright 2026 Man To Tam")
     w("// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0")
     w("//")
     w("// GENERATED FILE -- DO NOT EDIT.")
@@ -935,6 +939,7 @@ def render_binds(table, yaml_rel="config/cdfg/cdfg_table.yaml"):
     the equivalence script's mutations expect it."""
     out = []
     w = out.append
+    w("// Copyright 2026 Man To Tam")
     w("// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0")
     w("//")
     w("// GENERATED FILE -- DO NOT EDIT.")
@@ -987,6 +992,7 @@ def render_macros(table, yaml_rel="config/cdfg/cdfg_table.yaml"):
     ids = free_ids(table)
     out = []
     w = out.append
+    w("// Copyright 2026 Man To Tam")
     w("// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0")
     w("//")
     w("// GENERATED FILE -- DO NOT EDIT.")
@@ -1064,6 +1070,7 @@ def render_c_ref(table, yaml_rel="config/cdfg/cdfg_table.yaml"):
         w("    }")
         w("}")
 
+    w("// Copyright 2026 Man To Tam")
     w("// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0")
     w("//")
     w("// GENERATED FILE -- DO NOT EDIT.")

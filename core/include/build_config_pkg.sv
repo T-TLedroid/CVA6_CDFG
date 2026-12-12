@@ -1,3 +1,5 @@
+// Modified 2026 by Man To Tam: CV-X-IF targets get 3 GPR read ports (6 dual-issue) for rs3.
+
 package build_config_pkg;
 
   function automatic config_pkg::cva6_cfg_t build_config(config_pkg::cva6_user_cfg_t CVA6Cfg);

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright 2026 Man To Tam
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0
 #
 # autoisa_direct_ci.sh -- run the Direct-CI directed + randomized + overlap tests
 # through the full CVA6 core (Verilator, cv32a65x) and produce the event/latency

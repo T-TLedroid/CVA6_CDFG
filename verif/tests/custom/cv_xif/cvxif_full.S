@@ -8,6 +8,8 @@
 # SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0
 # You may obtain a copy of the License at https:#solderpad.org/licenses/
 #
+# Modified 2026 by Man To Tam: uses the cus_* assembler macros of cvxif_macros.h.
+#
 #----------------------------------------------------------------------------------
 
 #include "cvxif_macros.h"

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright 2026 Man To Tam
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0
 #
 # Self-contained Verilator build + run of the cdfg_engine unit testbench.
 # Bypasses the main Makefile (which is built around ariane_testharness) by

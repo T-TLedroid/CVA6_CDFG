@@ -1,3 +1,6 @@
+// Copyright 2026 Man To Tam
+// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0
+//
 // AutoISA Direct-CI Phase 2 -- CDFG provider contract checker.
 //
 // Passive, simulation-only monitor of one provider's port-level handshake. The

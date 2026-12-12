@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright 2026 Man To Tam
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0
 #
 # autoisa_direct_ci_cfg.sh -- checks of the CDFG configuration table
 # (config/cdfg/cdfg_table.yaml) and its generator (util/gen_cdfg_cfg.py).

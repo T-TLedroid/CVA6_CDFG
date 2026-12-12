@@ -1,3 +1,4 @@
+// Copyright 2026 Man To Tam
 // SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0
 //
 // Timing reference for pd/cdfg_timing: the core's own multiplier
