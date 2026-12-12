@@ -2,7 +2,10 @@
 
 > Target platform: CVA6 `cv32a65x` with an AutoISA CI coprocessor over CV-X-IF  
 > Implementation repository: `T-TLedroid/cva6_UROP`  
-> Reference revision: `master@10478bb21ffd068f434b3434814e4aa6ad095bfe`
+> Reference revision: `master@10478bb21ffd068f434b3434814e4aa6ad095bfe`  
+> Phase 2 of the implementation (CDFGs from a configuration table):
+> [`AUTOISA_DIRECT_CI_PHASE2_PLAN.md`](./AUTOISA_DIRECT_CI_PHASE2_PLAN.md); adding a CDFG:
+> [`AUTOISA_DIRECT_CI_ADDING_A_CDFG.md`](./AUTOISA_DIRECT_CI_ADDING_A_CDFG.md)
 
 ## 1. Purpose
 

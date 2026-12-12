@@ -31,7 +31,8 @@ Phase 2 added four more stages to the same command: the provider contract self-t
 (`autoisa_direct_ci_cfg.sh`), the engine equivalence check (`autoisa_direct_ci_equiv.sh`) and
 the CDFG timing check (`autoisa_direct_ci_timing.sh`). Phase 2 step 7d added two full-core tests
 of the class encoding, `cvxif_cdfg_class` and `cvxif_cdfg_class_illegal`, and two CSVs from the
-first (`class_events.csv`, `class_latency.csv`); see the Phase-2 plan §0.
+first (`class_events.csv`, `class_latency.csv`); see the Phase-2 plan §0. How to add a CDFG,
+and what each stage checks for it: [`AUTOISA_DIRECT_CI_ADDING_A_CDFG.md`](./AUTOISA_DIRECT_CI_ADDING_A_CDFG.md).
 Exit 0 only if every unit case, every directed test and all Phase-2 stages pass.
 
 The results in this document were measured on the Phase-1 engine. Phase 2 (step 3) has since

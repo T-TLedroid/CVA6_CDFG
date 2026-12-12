@@ -138,9 +138,9 @@ What the refactor changed and what it preserved:
    (`+incdir+` in `Flist.cdfg`, `-I` in the contract and equivalence scripts). The
    dispatcher in front of the providers can break a provider's contract without anything
    showing at the engine boundary, for example by acking a provider that is idle; the
-   equivalence mutations `ack_bcast_<provider>` (one per table entry, made from
-   `gen_cdfg_cfg.py --providers`: `ack_bcast_delay`, `ack_bcast_demo`, `ack_bcast_varmul`
-   today) prove that the bound checker of that provider catches it.
+   equivalence mutations `ack_bcast_<short>` (one per table entry, made from
+   `gen_cdfg_cfg.py --providers` and named after the provider without `cdfg_prov_`, for
+   example `ack_bcast_varmul`) prove that the bound checker of that provider catches it.
 2. Drive it with a protocol-legal engine model. `cdfg_provider_contract_tb.sv` does this
    for every provider in one build (`+DUT=ref`, `+DUT=delay`, `+DUT=demo`, `+DUT=varmul`,
    `+DUT=dispatch`): random start / late ack /

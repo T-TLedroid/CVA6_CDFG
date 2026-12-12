@@ -11,7 +11,8 @@
 > Phase 2 (configuration-driven CDFG providers) is tracked in
 > [`AUTOISA_DIRECT_CI_PHASE2_PLAN.md`](./AUTOISA_DIRECT_CI_PHASE2_PLAN.md). Section 4 reflects
 > the Phase-2 engine/provider split (step 3); the instruction encodings, coprocessor
-> integration and behaviour described here are unchanged.
+> integration and behaviour described here are unchanged. How to add a CDFG to the
+> Phase-2 table, step by step: [`AUTOISA_DIRECT_CI_ADDING_A_CDFG.md`](./AUTOISA_DIRECT_CI_ADDING_A_CDFG.md).
 
 ## 1. What was built
 
@@ -319,7 +320,8 @@ back to back and a mixed stream of 300 jobs.
 - `verif/tests/custom/cv_xif/cvxif_cdfg_ref.h`, `autoisa_direct_ci_table.c` — the generated C
   reference (`cdfg_ref_result()`, `cdfg_ref_latency()`, `cdfg_exec()` to issue any table entry
   with any legal parameter value) and the full-core test that runs every table index and legal
-  parameter value against it, 408 jobs today (Phase 2 step 13b).
+  parameter value against it: 4^n + 8 jobs per legal parameter combination (n = registers
+  read), 408 for the three CDFGs of Phase 2 (Phase 2 step 13b).
 - `verif/tb/cvxif_cdfg/cdfg_prov_binds.svh` — generated: a provider contract checker bound to
   every provider module, included by the unit, contract and equivalence testbenches (Phase 2
   step 13c).
