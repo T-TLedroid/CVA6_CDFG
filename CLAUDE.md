@@ -121,7 +121,7 @@ python3 util/gen_cdfg_cfg.py --providers  # "idx name provider path" per CDFG: t
 python3 pd/cdfg_timing/cdfg_timing.py
 python3 pd/cdfg_timing/cdfg_timing.py --max-ratio 0.9   # the regression's check; exit 1 if over
 
-# Phase-1 vs Phase-2 differential (step 8; not in the default run, ~12-14 min, 6 core builds):
+# Phase-1 vs Phase-2 differential (step 8; not in the default run, ~12-16 min, 6 core builds):
 # every buildable CV-X-IF test on the Phase-1 RTL (2d1b07e68) and the working tree, on
 # cv32a60x, cv32a65x and cv64a6_imafdc_sv39_copro (64-bit default + example coprocessor);
 # verdict, cycles, commit trace and [cdfg] events must be identical. Since step R the
@@ -202,6 +202,7 @@ Documents:
 
 - `AUTOISA_DIRECT_CI_TUTORIAL.md` (spec), `AUTOISA_DIRECT_CI_DESIGN.md`, `AUTOISA_DIRECT_CI_RESULTS.md` — Phase 1
 - `AUTOISA_DIRECT_CI_PHASE2_PLAN.md` — Phase 2 plan and current status (configuration-driven CDFG providers)
+- `AUTOISA_DIRECT_CI_PHASE2_RESULTS.md` — Phase 2 results: every stage's figures, the differential, each exit criterion with its evidence, limits and follow-on work
 - `AUTOISA_DIRECT_CI_PROVIDER_CONTRACT.md` — engine/provider interface rules C1-C6
 - `AUTOISA_DIRECT_CI_ADDING_A_CDFG.md` — how to add a CDFG (table entry, provider, tests), what each regression stage checks for it, limits, troubleshooting
 - `AUTOISA_DIRECT_CI_SETUP.md` — local tool environment

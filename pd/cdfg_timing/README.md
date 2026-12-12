@@ -118,7 +118,8 @@ What it requires:
 Why 0.9: the variants alone move the ratio by up to 0.2, the ABC recipe differs from the
 default by about 4%, and this is one library with no wires. A provider at 0.95 would pass in
 some reasonable flows and fail in others, so 0.9 is the most that counts as clearly fitting.
-Today's worst is 0.78 (`cdfg_engine`, `booth_ks`).
+Today's worst is 0.78 (`cdfg_prov_demo`, its multiply, `booth_ks`); the engine with all three
+providers is at 0.76.
 
 The check covers only what this flow measures. It does not cover the retiming question or the
 partial paths from input ports; see Limits. The issue path back to the core is measured but

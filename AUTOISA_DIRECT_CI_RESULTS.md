@@ -2,6 +2,7 @@
 
 > Companion to [`AUTOISA_DIRECT_CI_DESIGN.md`](./AUTOISA_DIRECT_CI_DESIGN.md).
 > Spec reference: [`AUTOISA_DIRECT_CI_TUTORIAL.md`](./AUTOISA_DIRECT_CI_TUTORIAL.md).
+> Phase-2 results: [`AUTOISA_DIRECT_CI_PHASE2_RESULTS.md`](./AUTOISA_DIRECT_CI_PHASE2_RESULTS.md).
 
 ## 1. Current verification status
 
@@ -109,7 +110,9 @@ A real fix lives in the core's rs3 forwarding/scoreboard, out of Phase-1 scope.
 > (2026-12-10).** Its guards test `NrRgprPorts >= 3` (Phase-2 plan §4.4, design doc §5). The
 > reproducer passes on both targets, with one `ACCEPT` per CDFG instruction, and runs in the
 > regression command. This limitation is not closed: Phase 1's randomized `cus_cdfg_demo`
-> through the core was not rerun, and no new one is written; the unit TB still covers it.
+> through the core was not rerun. Since Phase 2 step 13b `autoisa_direct_ci_table` runs
+> `cdfg_demo` (class-encoded) through the core with random and corner values on all three
+> registers; no randomized test puts a pending long-latency producer on rs3 (Phase-2 results §5).
 > A separate, pre-existing issue, fixed in Phase 2 step R.4: the upstream `ADD_RS3_R` wrote
 > x10 while the core tracked its rd field, so back-to-back dependent uses read wrong values
 > on both targets. It now writes its rd field (Phase-2 plan §6 risk 6, decision 15;
@@ -163,8 +166,9 @@ current status. Multi-engine concurrency and items 1-3 are not in Phase 2 scope.
 1. Fix CV-X-IF rs3 under RAW so randomized `cus_cdfg_demo` can run through the full core
    (currently engine-direct only). The cause sits in the coprocessor, not the core's forwarding:
    its `NrRgprPorts == 3` guards (found in Phase 2 step 7d, confirmed by `cvxif_cdfg_rs3_raw.S`
-   on 2026-12-10; §2 note, design doc §5). *The guard fault is fixed in Phase 2 step R; the
-   randomized full-core test is not written yet.*
+   on 2026-12-10; §2 note, design doc §5). *The guard fault is fixed in Phase 2 step R. Since
+   step 13b `autoisa_direct_ci_table` runs randomized `cdfg_demo` values through the core; a
+   randomized stream with a pending producer on rs3 is not written (Phase-2 results §5).*
 2. Full-core `commit_kill` generation + a controlled misprediction rollback test.
 3. Audit `copro_alu.sv` `NrRgprPorts==3` exact checks (cus_mac rs3). *Done in Phase 2 step R:
    all seven test `>= 3`.*
