@@ -27,7 +27,7 @@
 | 11 Unit-testbench protocol matrix for every CDFG | **Done** (2026-12-11) | §4.6 (sub-steps 11a-11e); decisions 18-20 in §7, decision 19 amended in 11b (latency modulo 2^XLEN, at most 65535 cycles). The generator also writes the testbench reference `verif/tb/cvxif_cdfg/cdfg_ref_pkg.sv` (13 generator tests, the new one compares it with Python on 34,464 vectors in Verilator). `cdfg_tb.sv` runs, for every table index, the full matrix (functional, kill queued / running / done cycle / buffered, backpressure 1/2/4/8, queue-full, commit gate, randomized), every ordered pair back to back, and a 300-job mixed stream: 3,069 checks (664 in sections 1-17, unchanged). A new CDFG needs no unit-testbench change except the checker `bind`. No hardware change; `results/` unchanged. Evidence below |
 | 12 Contract checks for every index; CV-X-IF issue checker | **Done** (2026-12-11) | §4.6 (sub-steps 12a-12c); decision 21 in §7. The contract self-test's dispatch run draws every table index, with result and latency from `cdfg_ref_pkg`, plus one `+IDX` run per table entry: 8 PASS lines, the four other statistics lines unchanged. A simulation-only checker, `core/cvxif_example/cvxif_issue_checker.sv` (`CVXIF_ISSUE_CHECK`, set by the one command and the differential), stops a test whose coprocessor accepts an instruction before the registers it reads are valid; it closes the step-R gap (the `instr_decoder.sv` guard break now fails two of the one command's tests). Differential: 31/31, traces and events identical to step 10. Evidence below |
 | 13 Generator v1 | **Done** (2026-12-11) | §4.7 (sub-steps 13.0-13d); decisions 22-23 in §7. The generator also writes the class-encoded test macros and the free ids, a C reference with `cdfg_exec()`, the testbenches' checker binds, and the provider lines of the three file lists (between markers); the contract and equivalence scripts take the providers from `--providers`; the timing report names providers by one rule. A new full-core test, `autoisa_direct_ci_table.c`, runs every table index and legal parameter value through the core (408 jobs; 12 full-core tests). 15 generator tests. Everything that existed is unchanged: cycles and `ACCEPT` counts, CSVs, unit, contract and equivalence output, timing figures; differential 31/31. Evidence below |
-| 14-15 | Planned (2026-12-11) | §4.7 (sub-steps 14a-14d, 15); decision 24 in §7. 14 writes the "Adding a CDFG" document and validates it with a throw-away entry; 15 writes the results document. Open for 14: `test_latency_matches_measured_csv` handles one parameter only (step-13 evidence) |
+| 14-15 | 14.0 **Done** (2026-12-11); 14a-14d and 15 planned | §4.7 (sub-steps 14.0, 14a-14d, 15); decision 24 in §7. 14.0 made the two latency tests read every parameter from its bits of the trace's parameter field, so a CDFG may have several (test-only; evidence below). 14 writes the "Adding a CDFG" document and validates it with a throw-away entry; 15 writes the results document |
 
 **Evidence for step 3** (the refactor is required to change nothing observable):
 - Unit testbench, unmodified: 332 checks pass and its complete output, including all 1,169 event-trace lines, is byte-identical to the Phase-1 engine's.
@@ -839,7 +839,33 @@ to the baseline, and, from 11c on, the subtotal `[cdfg_tb] sections 1-17: 664 ch
   one parameter: it asserts `len(params) <= 1` for every CSV row of a CDFG, reads the CSV's
   `lat` column as that parameter, and requires a measured row for every value of the first
   parameter. Step 14's throw-away entry `addsh` has two parameters, so as the test stands it
-  would fail. To be settled when step 14 starts.
+  would fail. To be settled when step 14 starts. *Resolved in step 14.0.*
+
+**Evidence for step 14.0** (the latency tests for several parameters; test-only, added
+2026-12-11 after 13d). The `[cdfg] ACCEPT` line prints the whole parameter field (`lat=`, the
+`cdfg_param` the engine passes to the provider), and `cdfg_events_to_csv.py` writes it to the
+`lat` column, so no trace, converter or CSV change was needed. Nothing else in `util/`,
+`verif/regress/`, the `cv_xif` Python helpers or `pd/cdfg_timing/` assumed one parameter.
+- `util/test_gen_cdfg_cfg.py`: `_param_env()` reads each parameter from its bits of the field
+  and rejects bits outside the parameters and values outside a parameter's list.
+  `test_latency_matches_measured_csv` (now `_check_latency_csvs()`) uses it and requires a
+  measurement of every combination of the values of the parameters the latency expression
+  names (before: every value of the first parameter, and at most one parameter).
+  `test_data_dependent_latency_matches_measured_csv` (now `_check_data_dependent()`) adds the
+  parameters, from the ACCEPT row's `lat`, to the operands of the VEC lines (before: operands
+  only, so a data-dependent CDFG with parameters could not be checked).
+- Their notes are unchanged (70 measured rows, 12 points; varmul 84 jobs, latencies 1..32).
+  `test_packed_params` runs both on synthetic measurements: a latency CSV with every
+  combination of `extra` (`sh`, `md`, both named by its latency: 16 points) and `extra3`
+  (`u`, `v`, latency names `v`: 2 points), 20 rows, plus rejections of a missing combination,
+  a wrong latency, an illegal `md` and a stray bit; and 24 jobs of a data-dependent CDFG with
+  two parameters (`1 + bitlen(b) + k`, `k` at lsb 1) from a VEC file and an events CSV, plus
+  the rejection of a job recorded with the wrong `k`. 15 generator tests.
+- One-off breaks, file restored by sha256: the reader ignoring a parameter's `lsb` fails
+  `test_packed_params` on the stray-bit check ("parameter field 0x4 has bits outside extra's
+  parameters") while both real-CSV tests pass; with that check and the legal-value check also
+  removed, it fails on the latency comparison (field 4, `md` = 1, measured 2, read as `md` = 4:
+  5).
 
 **State of the RTL.** Changed: `core/cvxif_example/cdfg_engine.sv` (lifecycle only since
 step 3; since step 6 the queue holds the table index and parameter field instead of the
@@ -1041,8 +1067,9 @@ parameter value against the C reference). Still by hand:
 - `util/test_gen_cdfg_cfg.py`: the expected values in `test_table_values` (a deliberate golden
   record), and for a latency that depends on operand data a `DATA_DEPENDENT_TESTS` entry naming
   the directed test and its events CSV;
-- a directed `.S` test that measures the latency through the core, for a CDFG with parameters
-  (`test_latency_matches_measured_csv` requires a measured row for every legal value) or with a
+- a directed `.S` test that measures the latency through the core, for a CDFG whose latency
+  names a parameter (`test_latency_matches_measured_csv` requires a measured row for every
+  combination of the values of the parameters the latency names, since step 14.0) or with a
   data-dependent latency (VEC lines, `test_data_dependent_latency_matches_measured_csv`); a CDFG
   with neither needs none. Its `testlist_cvxif.yaml` entry, `TESTS` and the CSV step in
   `autoisa_direct_ci.sh`, `P2ONLY32` in `autoisa_direct_ci_phase1_diff.sh`, the header comment
@@ -1051,9 +1078,9 @@ parameter value against the C reference). Still by hand:
   script. `late_done_*` equivalence mutations exist only for the Phase-1 providers, the only
   ones the equivalence testbench issues.
 
-*Open (step-13 evidence):* `test_latency_matches_measured_csv` handles one parameter; step 14's
-entry has two. Step 14's document lists what is left; its throw-away entry shows whether
-anything is missing.
+Since step 14.0 both latency tests read every parameter from its bits of the trace's
+parameter field, so a CDFG may have several. Step 14's document lists what is left; its
+throw-away entry shows whether anything is missing.
 
 ### 4.1 Step 7 in detail (planned 2026-12-09)
 
@@ -1990,6 +2017,11 @@ bind include); the timing README (the short names).
 *13a-13d done (2026-12-11); evidence, figures and the deviations from this plan in §0.*
 
 **14** `AUTOISA_DIRECT_CI_ADDING_A_CDFG.md`, validated (decision 24).
+- **14.0** (added 2026-12-11, after 13d found the gap; done). The two latency tests of
+  `util/test_gen_cdfg_cfg.py` read each parameter from its bits of the parameter field, as
+  the trace prints it, and require every combination of the values of the parameters the
+  latency names; tested on synthetic two-parameter measurements. Test-only: no trace, CSV or
+  `results/` change. Without it the walk's `addsh` would fail a known check.
 - **14a** The document, for an engineer who knows SystemVerilog and RISC-V but not this
   project: prerequisites; numbered steps (table entry; provider, with contract C1-C6 and how
   latency is counted; generator; golden values; directed test with VEC lines and its CSV step,

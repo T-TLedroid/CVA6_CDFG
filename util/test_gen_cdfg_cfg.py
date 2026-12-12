@@ -16,10 +16,11 @@ against eval_expr() in Verilator and the C header with the host compiler, at XLE
 32 and 64, and the encodings of the header's cdfg_exec(); the assembler round trip
 of every .insn template and of the legacy and the generated class-encoded
 (<mnemonic>_cls) macros that cvxif_macros.h provides; parameters packed at
-lsb != 0 (no committed entry has them) in the macros, the reference package and
-the C header, on a synthetic table; and the
-latency expressions against the measured latency CSVs (CDFGs whose latency
-depends on an operand are checked against their own test's vectors instead).
+lsb != 0 (no committed entry has them) in the macros, the reference package,
+the C header and the latency checks, on a synthetic table; and the
+latency expressions against the measured latency CSVs, each parameter read from
+its bits of the parameter field (CDFGs whose latency depends on an operand are
+checked against their own test's vectors instead).
 
 The mutations are deliberately wrong-but-plausible packages. They are consumed
 by verif/regress/autoisa_direct_ci_cfg.sh --mutations, which requires the
@@ -627,38 +628,70 @@ def _data_dependent(c):
     return bool(g.expr_names("latency", c["latency"]) & {op["name"] for op in c["operands"]})
 
 
-def test_latency_matches_measured_csv():
-    """The latency expressions reproduce every engine_lat measured in Phase 1.
+def _latency_params(c):
+    """The parameters the CDFG's latency expression names, in table order."""
+    used = g.expr_names("latency", c["latency"])
+    return [p for p in c["params"] if p["name"] in used]
 
-    Only CDFGs whose latency depends on parameters alone: the CSVs carry the
-    parameter field (column lat), not the operands."""
-    table = g.validate(raw_table())
+
+def _param_env(c, field, where):
+    """The CDFG's parameters, read from the parameter field as the engine passes it
+    to the provider (column lat of the CSVs, lat= of the ACCEPT line): each from its
+    own bits. The field must hold legal values and nothing outside the parameters."""
+    env = {p["name"]: (field >> p["lsb"]) & ((1 << p["width"]) - 1) for p in c["params"]}
+    assert field == sum(env[p["name"]] << p["lsb"] for p in c["params"]), \
+        f"{where}: parameter field {field:#x} has bits outside {c['name']}'s parameters"
+    for p in c["params"]:
+        assert env[p["name"]] in p["values"], \
+            f"{where}: {c['name']}.{p['name']} = {env[p['name']]} is not a legal value"
+    return env
+
+
+def _check_latency_csvs(table, files):
+    """Every engine_lat in the latency CSVs (per-job rows "op,lat,engine_lat,..." and
+    aggregated comment rows "# op,lat,mean_engine_lat,n") of a CDFG whose latency
+    depends on parameters alone equals the table's latency for the parameters in
+    its lat column, and every combination of the values of the parameters the
+    latency names was measured. Returns (rows, measured points)."""
     by_trace = {c["name"].upper(): c for c in table["cdfgs"] if not _data_dependent(c)}
-    files = sorted(glob.glob(os.path.join(RESULTS_DIR, "*latency.csv")))
-    if not files:
-        raise Skip(f"no latency CSVs in {RESULTS_DIR}")
     rows, seen = 0, set()
     for path in files:
         with open(path, newline="", encoding="utf-8") as f:
-            # Per-job rows "op,lat,engine_lat,..." and aggregated comment rows
-            # "# op,lat,mean_engine_lat,n" carry the same three leading columns.
-            for row in csv.reader(line.lstrip("# ") for line in f):
+            for n, row in enumerate(csv.reader(line.lstrip("# ") for line in f), 1):
                 if len(row) < 3 or row[0] not in by_trace:
                     continue
                 c = by_trace[row[0]]
-                assert len(c["params"]) <= 1, c["name"]
-                env = {p["name"]: int(row[1]) for p in c["params"]}
+                env = _param_env(c, int(row[1]), f"{os.path.basename(path)} line {n}")
                 got = g.eval_latency(c, env, 32)
                 assert got == float(row[2]), (path, row, got)
                 rows += 1
-                seen.add((c["name"], int(row[1])))
-    assert rows, f"no measurements found in {files}"
+                seen.add((c["name"], tuple(env[p["name"]] for p in _latency_params(c))))
     for c in by_trace.values():
-        if not c["params"]:
+        lp = _latency_params(c)
+        if not lp:
             continue
-        missing = [v for v in c["params"][0]["values"] if (c["name"], v) not in seen]
-        assert not missing, f"{c['name']}: no measurement for lat_sel {missing}"
-    return f"{rows} measured rows, {len(seen)} (cdfg, lat_sel) points"
+        missing = [v for v in itertools.product(*[p["values"] for p in lp])
+                   if (c["name"], v) not in seen]
+        assert not missing, (f"{c['name']}: no measurement for "
+                             f"({', '.join(p['name'] for p in lp)}) = {missing}")
+    return rows, len(seen)
+
+
+def test_latency_matches_measured_csv():
+    """The latency expressions reproduce every engine_lat measured through the core.
+
+    Only CDFGs whose latency depends on parameters alone: the CSVs carry the
+    parameter field (column lat), not the operands. Each parameter is read from
+    its bits, and every combination of the values of the parameters the latency
+    names must have been measured (_check_latency_csvs; test_packed_params runs it
+    on CDFGs with two parameters)."""
+    table = g.validate(raw_table())
+    files = sorted(glob.glob(os.path.join(RESULTS_DIR, "*latency.csv")))
+    if not files:
+        raise Skip(f"no latency CSVs in {RESULTS_DIR}")
+    rows, points = _check_latency_csvs(table, files)
+    assert rows, f"no measurements found in {files}"
+    return f"{rows} measured rows, {points} (cdfg, lat_sel) points"
 
 
 # A CDFG whose latency names an operand needs a directed full-core test whose
@@ -692,16 +725,52 @@ def _vec_lines(path, nops, insn):
     return out
 
 
+def _check_data_dependent(c, src, events):
+    """Every job of the data-dependent CDFG c in the events CSV took the table's
+    latency for its operands (from the directed test src) and parameters (from the
+    ACCEPT row's lat column), and the test's expected results match the table's
+    reference. Returns the measured latencies, in program order."""
+    csv_name = os.path.basename(events)
+    trace = c["name"].upper()
+    ops, order, done, field = {}, [], {}, {}   # job_seq -> op; c's job_seqs; -> engine_lat; -> lat
+    with open(events, newline="", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            seq = int(row["job_seq"])
+            if row["event"] == "ACCEPT":
+                ops[seq] = row["op"]
+                if row["op"] == trace:
+                    order.append(seq)
+                    field[seq] = int(row["lat"])
+            elif row["event"] == "DONE":
+                assert seq in ops, f"{csv_name}: DONE without ACCEPT: {row}"
+                done[seq] = int(row["engine_lat"])
+    assert set(done) == set(ops), f"{csv_name}: jobs without a DONE: {sorted(set(ops) - set(done))}"
+    lats = [done[q] for q in order]
+    vecs = _vec_lines(src, len(c["operands"]), c["mnemonic"] + "_cls")
+    assert len(order) == len(lats) == len(vecs), \
+        f"{c['name']}: {len(order)} accepts, {len(lats)} done, {len(vecs)} VEC lines"
+    names = [op["name"] for op in c["operands"]]
+    for (case, vals, result), lat, q in zip(vecs, lats, order):
+        env = dict(zip(names, vals))
+        env.update(_param_env(c, field[q], f"{csv_name} job_seq {q}"))
+        ref = g.eval_expr(c["reference"], env, xlen=32)
+        assert result == ref, (c["name"], case, [hex(v) for v in vals], hex(result), hex(ref))
+        want = g.eval_latency(c, env, 32)
+        assert lat == want, (c["name"], case, [hex(v) for v in vals], lat, want)
+    return lats
+
+
 def test_data_dependent_latency_matches_measured_csv():
     """Every job of a CDFG whose latency names an operand took the table's latency
-    for its operands, and the directed test's expected results match the table's
-    reference.
+    for its operands and parameters, and the directed test's expected results match
+    the table's reference.
 
     The CSVs carry no operands, so they come from the directed test: each job is
     issued by one VEC* line, in program order, so the i-th job of the CDFG in the
-    events CSV belongs to the i-th line. A DONE row carries no op; it names its job
-    by job_seq (since Phase-2 step 10b; before, the core's reused transaction ids
-    forced matching each DONE to the oldest open ACCEPT of its id)."""
+    events CSV belongs to the i-th line. Its parameters come from the ACCEPT row's
+    lat column. A DONE row carries no op; it names its job by job_seq (since
+    Phase-2 step 10b; before, the core's reused transaction ids forced matching
+    each DONE to the oldest open ACCEPT of its id)."""
     table = g.validate(raw_table())
     dd = [c for c in table["cdfgs"] if _data_dependent(c)]
     if not dd:
@@ -714,31 +783,7 @@ def test_data_dependent_latency_matches_measured_csv():
         events = os.path.join(RESULTS_DIR, csv_name)
         if not os.path.exists(events):
             raise Skip(f"no {csv_name} in {RESULTS_DIR}")
-        trace = c["name"].upper()
-        ops, order, done = {}, [], {}   # job_seq -> op; this CDFG's job_seqs; job_seq -> engine_lat
-        with open(events, newline="", encoding="utf-8") as f:
-            for row in csv.DictReader(f):
-                seq = int(row["job_seq"])
-                if row["event"] == "ACCEPT":
-                    ops[seq] = row["op"]
-                    if row["op"] == trace:
-                        order.append(seq)
-                elif row["event"] == "DONE":
-                    assert seq in ops, f"{csv_name}: DONE without ACCEPT: {row}"
-                    done[seq] = int(row["engine_lat"])
-        assert set(done) == set(ops), f"{csv_name}: jobs without a DONE: {sorted(set(ops) - set(done))}"
-        n_accept = len(order)
-        lats = [done[q] for q in order]
-        vecs = _vec_lines(src, len(c["operands"]), c["mnemonic"] + "_cls")
-        assert n_accept == len(lats) == len(vecs), \
-            f"{c['name']}: {n_accept} accepts, {len(lats)} done, {len(vecs)} VEC lines"
-        names = [op["name"] for op in c["operands"]]
-        for (case, ops, result), lat in zip(vecs, lats):
-            env = dict(zip(names, ops))
-            ref = g.eval_expr(c["reference"], env, xlen=32)
-            assert result == ref, (c["name"], case, [hex(v) for v in ops], hex(result), hex(ref))
-            want = g.eval_latency(c, env, 32)
-            assert lat == want, (c["name"], case, [hex(v) for v in ops], lat, want)
+        lats = _check_data_dependent(c, src, events)
         summary.append(f"{c['name']}: {len(lats)} jobs, latencies {min(lats)}..{max(lats)}"
                        f" ({len(set(lats))} distinct)")
     return "; ".join(summary)
@@ -1075,13 +1120,97 @@ def _packed_table():
     return g.validate(raw)
 
 
+def _rejects(fn, *args, want=None):
+    """fn(*args) must fail with an AssertionError (whose text holds want)."""
+    try:
+        fn(*args)
+    except AssertionError as exc:
+        assert want is None or want in str(exc), f"{fn.__name__}: wrong failure: {exc}"
+        return
+    raise AssertionError(f"{fn.__name__} accepted an input it must reject ({want or args[-1]})")
+
+
+def _packed_latency_csvs(table, d):
+    """The latency checks on CDFGs with two parameters, which no committed CSV has:
+    synthetic measurements written into d. Returns (rows, points, data-dependent jobs)."""
+    two = [c for c in table["cdfgs"] if len(c["params"]) >= 2]
+    assert [c["name"] for c in two] == ["extra", "extra3"], [c["name"] for c in two]
+    sub = {"class": table["class"], "cdfgs": two}
+    head = "op,lat,engine_lat,queue_wait,end_to_end,n,cdfg_id,job_seq\n"
+
+    def write(name, rows):
+        path = os.path.join(d, name)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(head + "".join(f"{op},{field},{lat},1,3,1,{cid},{q}\n"
+                                   for q, (op, field, lat, cid) in enumerate(rows)))
+        return path
+
+    rows = []
+    for c in two:
+        for pvals in _param_cases(c):
+            field = sum(pvals[p["name"]] << p["lsb"] for p in c["params"])
+            rows.append((c["name"].upper(), field, int(g.eval_latency(c, pvals, 32)), c["id"]))
+    n_rows, points = _check_latency_csvs(sub, [write("good.csv", rows)])
+    assert (n_rows, points) == (20, 18), (n_rows, points)   # extra: 4 x 4; extra3: 4 rows, v alone
+    ex = next(c for c in two if c["name"] == "extra")
+    sh1md5 = 1 + (5 << 2)
+    _rejects(_check_latency_csvs, sub,
+             [write("drop.csv", [r for r in rows if r[:2] != ("EXTRA", sh1md5)])],
+             want="no measurement for (sh, md) = [(1, 5)]")
+    _rejects(_check_latency_csvs, sub, [write("lat.csv", [
+        (op, f, lat + ((op, f) == ("EXTRA", sh1md5)), cid) for op, f, lat, cid in rows])])
+    _rejects(_check_latency_csvs, sub, [write("illegal.csv", rows + [("EXTRA", 2 << 2, 3, 4)])],
+             want="extra.md = 2 is not a legal value")
+    _rejects(_check_latency_csvs, sub, [write("stray.csv", rows + [("EXTRA", 1 << 5, 1, 4)])],
+             want="has bits outside extra's parameters")
+    # Read as one value (the check before step 14.0), the field gives other latencies.
+    assert any(g.eval_latency(ex, {p["name"]: f for p in ex["params"]}, 32) != lat
+               for op, f, lat, _ in rows if op == "EXTRA")
+
+    # A data-dependent CDFG with two parameters: VEC lines give the operands, the
+    # ACCEPT rows' lat column the parameters.
+    raw = raw_table()
+    _extra(raw, name="ddp", mnemonic="cus_ddp",
+           params=[{"name": "s", "width": 1}, {"name": "k", "width": 2}],
+           reference="(a * b) << s", latency="1 + bitlen(b) + k")
+    c = by_name(g.validate(raw), "ddp")
+    assert _data_dependent(c) and [p["lsb"] for p in c["params"]] == [0, 1], c["params"]
+    src, events = os.path.join(d, "ddp.S"), os.path.join(d, "ddp_events.csv")
+    vec, ev, q, cyc = [], ["event,cycle,hartid,id,rd,op,lat,engine_lat,cdfg_id,job_seq",
+                           "ACCEPT,10,0,1,10,DELAY,3,,1,0", "DONE,18,0,1,,,,8,1,0"], 1, 20
+    for a, b in ((3, 5), (0x1234, 0), (0xFFFFFFFF, 0x80000000)):
+        for pvals in _param_cases(c):
+            env = dict(a=a, b=b, **pvals)
+            field = pvals["s"] | (pvals["k"] << 1)
+            vec.append(f"    VEC_DD {q}, {a:#x}, {b:#x}, {g.eval_expr(c['reference'], env, xlen=32):#x}")
+            lat = int(g.eval_latency(c, env, 32))
+            ev += [f"ACCEPT,{cyc},0,{q % 8},11,DDP,{field},,4,{q}",
+                   f"DONE,{cyc + lat},0,{q % 8},,,,{lat},4,{q}"]
+            q, cyc = q + 1, cyc + 100
+    with open(src, "w", encoding="utf-8") as f:
+        f.write("\n".join(vec) + "\n")
+    with open(events, "w", encoding="utf-8") as f:
+        f.write("\n".join(ev) + "\n")
+    lats = _check_data_dependent(c, src, events)
+    assert len(lats) == 24 and len(set(lats)) > 4, lats
+    # Job 3 (s = 0, k = 2, field 4) recorded with k = 3: its measured latency is wrong.
+    bad = [e.replace(",DDP,4,,4,3", ",DDP,6,,4,3") if e.endswith(",DDP,4,,4,3") else e for e in ev]
+    assert sum(a != b for a, b in zip(ev, bad)) == 1, "the k corruption did not apply"
+    with open(events, "w", encoding="utf-8") as f:
+        f.write("\n".join(bad) + "\n")
+    _rejects(_check_data_dependent, c, src, events)
+    return n_rows, points, len(lats)
+
+
 def test_packed_params():
     """Parameters packed above bit 0 of the parameter field, which no committed
     CDFG has, on a synthetic table (_packed_table): the generated macros and
     cdfg_exec() of the C header assemble to the class encoding with every
     parameter in its bits, for every parameter combination, and the generated
     reference package (Verilator) and C header (host compiler) extract each
-    parameter as eval_expr() does, at XLEN 32 and 64."""
+    parameter as eval_expr() does, at XLEN 32 and 64. The latency checks of the
+    measured CSVs read two parameters from the lat column (_packed_latency_csvs),
+    with and without a data-dependent latency."""
     table = _packed_table()
     packed = [c["name"] for c in table["cdfgs"] if any(p["lsb"] for p in c["params"])]
     assert packed == ["extra", "extra3"], packed
@@ -1103,8 +1232,11 @@ def test_packed_params():
     bad = _c_ref_check(table, vecs)
     assert not bad, "the C reference disagrees with eval_expr:\n" + "\n".join(bad)
     n_exec = _c_exec_check(table)
+    with tempfile.TemporaryDirectory() as d:
+        n_rows, points, n_dd = _packed_latency_csvs(table, d)
     return (f"{len(lines)} macro instructions, {n_exec} cdfg_exec encodings, "
-            f"{len(vecs)} reference vectors (SV and C), CDFGs {', '.join(packed)}")
+            f"{len(vecs)} reference vectors (SV and C), CDFGs {', '.join(packed)}; "
+            f"latency checks: {n_rows} CSV rows ({points} points), {n_dd} data-dependent jobs")
 
 
 TESTS = [test_table_values, test_generated_file_is_current, test_provider_bank,
