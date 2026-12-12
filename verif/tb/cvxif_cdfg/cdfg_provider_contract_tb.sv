@@ -28,8 +28,9 @@
 // model_latency() / model_result() / model_status()) is optional.
 // Every provider module also gets a checker of its own by bind (below), wherever
 // it is instantiated; inside cdfg_dispatch that is the only place where an ack
-// or abort routed to the wrong provider is visible. A new provider needs its
-// bind here.
+// or abort routed to the wrong provider is visible. The binds come from
+// cdfg_prov_binds.svh, generated from the CDFG table, so a new provider needs
+// nothing here either.
 //
 // +NCYC=<cycles> (default 20000). +NB_CDFG prints the number of table entries
 // and stops (the self-test script runs one +IDX run per entry).
@@ -320,27 +321,9 @@ module cdfg_provider_contract_tb;
 
   // A checker on every provider module as well, on its real (never mutated)
   // ports: this is what sees a dispatcher route ack/abort to the wrong provider.
-  bind cdfg_prov_delay cdfg_provider_checker #(
-      .XLEN(XLEN), .STATUS_W(STATUS_W), .NAME("cdfg_prov_delay")
-  ) i_contract_chk (
-      .clk_i(clk_i), .rst_ni(rst_ni),
-      .start_i(start_i), .abort_i(abort_i), .ack_i(ack_i),
-      .idle_i(idle_o), .done_i(done_o), .result_i(result_o), .status_i(status_o)
-  );
-  bind cdfg_prov_demo cdfg_provider_checker #(
-      .XLEN(XLEN), .STATUS_W(STATUS_W), .NAME("cdfg_prov_demo")
-  ) i_contract_chk (
-      .clk_i(clk_i), .rst_ni(rst_ni),
-      .start_i(start_i), .abort_i(abort_i), .ack_i(ack_i),
-      .idle_i(idle_o), .done_i(done_o), .result_i(result_o), .status_i(status_o)
-  );
-  bind cdfg_prov_varmul cdfg_provider_checker #(
-      .XLEN(XLEN), .STATUS_W(STATUS_W), .NAME("cdfg_prov_varmul")
-  ) i_contract_chk (
-      .clk_i(clk_i), .rst_ni(rst_ni),
-      .start_i(start_i), .abort_i(abort_i), .ack_i(ack_i),
-      .idle_i(idle_o), .done_i(done_o), .result_i(result_o), .status_i(status_o)
-  );
+  // One bind per provider module, generated from the CDFG table
+  // (python3 util/gen_cdfg_cfg.py).
+  `include "cdfg_prov_binds.svh"
 
   // ---- randomized legal engine model --------------------------------------
   always @(negedge clk) begin

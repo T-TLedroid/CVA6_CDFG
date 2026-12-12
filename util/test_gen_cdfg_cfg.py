@@ -8,9 +8,10 @@
     python3 util/test_gen_cdfg_cfg.py --emit-mutation NAME OUT.sv
 
 The tests cover: the committed table and its derived encodings; the generated
-package, provider bank, testbench reference package, assembler macros and C
-reference header (current, one instance per CDFG on its own index, every provider
-file present); the validator (one negative case per rule); the reference package
+package, provider bank, testbench reference package, assembler macros, C
+reference header, checker binds and the provider blocks of the three file lists
+(current, one instance per CDFG on its own index, one bind and one file-list
+line per provider module, every provider file present, --providers); the validator (one negative case per rule); the reference package
 against eval_expr() in Verilator and the C header with the host compiler, at XLEN
 32 and 64, and the encodings of the header's cdfg_exec(); the assembler round trip
 of every .insn template and of the legacy and the generated class-encoded
@@ -311,6 +312,68 @@ def test_generated_file_is_current():
             f.write(bad)
         assert g.main(["--check", "--c-out", stale]) == 1, "--check accepted a stale C header"
         assert g.main(["--check", "--c-out", os.path.join(d, "missing.h")]) == 1
+        binds = g.render_binds(g.validate(raw_table()))
+        assert binds == g.render_binds(g.validate(raw_table())), "rendering is not deterministic"
+        with open(g.DEFAULT_BINDS, encoding="utf-8") as f:
+            assert f.read() == binds, "cdfg_prov_binds.svh is stale; run python3 util/gen_cdfg_cfg.py"
+        stale = os.path.join(d, "binds.svh")
+        last = table["cdfgs"][-1]["provider"]
+        bad = binds.replace(f'.NAME("{last}")', '.NAME("cdfg_prov_other")')
+        assert bad != binds, "stale-binds corruption did not apply"
+        with open(stale, "w", encoding="utf-8") as f:
+            f.write(bad)
+        assert g.main(["--check", "--binds-out", stale]) == 1, "--check accepted stale binds"
+        assert g.main(["--check", "--binds-out", os.path.join(d, "missing.svh")]) == 1
+        # The file lists: only the block between the markers is generated.
+        for dest, path, comment, prefix in g.FLISTS:
+            opt = "--" + dest.replace("_", "-")
+            with open(path, encoding="utf-8") as f:
+                flist = f.read()
+            assert g.update_flist(flist, comment, prefix, table, path) == flist, \
+                f"the provider block of {path} is stale; run python3 util/gen_cdfg_cfg.py"
+            begin, end = f"{comment} {g.FLIST_BEGIN}\n", f"{comment} {g.FLIST_END}\n"
+            line = f"{prefix}{last}.sv\n"
+            assert flist.count(line) == 1 and flist.index(begin) < flist.index(line) \
+                < flist.index(end), f"{path}: {line.strip()} is not inside the block"
+            stale = os.path.join(d, os.path.basename(path))
+            for what, bad in (("a provider line dropped", flist.replace(line, "")),
+                              ("the END marker missing", flist.replace(end, "")),
+                              ("the BEGIN marker twice", flist.replace(begin, begin + begin)),
+                              ("the markers swapped", flist.replace(begin, "@").replace(
+                                  end, begin).replace("@", end))):
+                assert bad != flist, f"{path}: corruption '{what}' did not apply"
+                with open(stale, "w", encoding="utf-8") as f:
+                    f.write(bad)
+                assert g.main(["--check", opt, stale]) == 1, f"--check accepted {what} in {path}"
+            assert g.main(["--check", opt, os.path.join(d, "missing.flist")]) == 1
+            # Outside the block a file list is not the generator's: kept byte for byte.
+            other = flist.replace(begin, "// hand-written\n" + begin).replace(line, "x.sv\n")
+            fixed = g.update_flist(other, comment, prefix, table, path)
+            assert fixed == flist.replace(begin, "// hand-written\n" + begin), path
+        # Writing: every output into d; a stale block is rewritten, a file list
+        # without markers is left alone and fails the run.
+        outs = {o: os.path.join(d, "w_" + o) for o in
+                ("sv-out", "bank-out", "ref-out", "macros-out", "c-out", "binds-out")}
+        flists = {dest: os.path.join(d, "w_" + dest) for dest, _, _, _ in g.FLISTS}
+        for dest, path, comment, prefix in g.FLISTS:
+            with open(path, encoding="utf-8") as f:
+                flist = f.read()
+            with open(flists[dest], "w", encoding="utf-8") as f:
+                f.write(flist.replace(f"{prefix}{last}.sv\n", ""))
+        args = [a for o, p in outs.items() for a in ("--" + o, p)]
+        args += [a for dest, p in flists.items() for a in ("--" + dest.replace("_", "-"), p)]
+        assert g.main(args) == 0
+        for dest, path, _, _ in g.FLISTS:
+            with open(path, encoding="utf-8") as f, open(flists[dest], encoding="utf-8") as h:
+                assert f.read() == h.read(), f"writing did not restore the block of {path}"
+        with open(outs["binds-out"], encoding="utf-8") as f:
+            assert f.read() == binds
+        dest0, _, comment0, _ = g.FLISTS[0]
+        with open(flists[dest0], "w", encoding="utf-8") as f:
+            f.write("no markers\n")
+        assert g.main(args) == 1, "writing accepted a file list without markers"
+        with open(flists[dest0], encoding="utf-8") as f:
+            assert f.read() == "no markers\n", "a file list without markers was changed"
 
 
 def test_provider_bank():
@@ -326,7 +389,28 @@ def test_provider_bank():
         assert idx == {str(i)}, (name, idx)
         for port in ("start_i", "abort_i", "ack_i", "idle_o", "done_o", "result_o", "status_o"):
             assert f".{port:<10}({port}[{i}])" in ports, (name, port)
-    return f"{len(insts)} provider instances"
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        assert g.main(["--providers"]) == 0
+    want = [f"{i} {c['name']} {c['provider']} core/cvxif_example/{c['provider']}.sv"
+            for i, c in enumerate(t["cdfgs"])]
+    assert out.getvalue().splitlines() == want, out.getvalue()
+    for line in want:
+        assert os.path.isfile(os.path.join(REPO, line.split()[3])), line
+    bind_re = re.compile(r'^  bind (\w+) cdfg_provider_checker #\(\n.*\.NAME\("(\w+)"\)', re.M)
+    binds = bind_re.findall(g.render_binds(t))
+    assert binds == [(c["provider"], c["provider"]) for c in t["cdfgs"]], binds
+    # A provider shared by two entries: an instance per entry, one bind, one line.
+    raw = raw_table()
+    _extra(raw, provider=t["cdfgs"][0]["provider"])
+    t2 = g.validate(raw)
+    shared = t2["cdfgs"][0]["provider"]
+    assert [c["provider"] for c in t2["cdfgs"]].count(shared) == 2
+    assert g.render_bank(t2).count(f"  {shared} #(") == 2
+    assert bind_re.findall(g.render_binds(t2)) == [(p, p) for p in g.unique_providers(t)]
+    block = g.update_flist(f"# {g.FLIST_BEGIN}\n# {g.FLIST_END}\n", "#", "", t2, "test")
+    assert block.count(f"{shared}.sv\n") == 1, block
+    return f"{len(insts)} provider instances, {len(binds)} checker binds, --providers"
 
 
 def test_provider_files():

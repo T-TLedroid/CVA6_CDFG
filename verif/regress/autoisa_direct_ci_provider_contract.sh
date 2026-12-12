@@ -7,12 +7,12 @@
 #   2. mutations  : each +VIOL=n corrupts what the checker sees -> the run must
 #                   die with "CONTRACT VIOLATION <expected rule>". A mutation that
 #                   is not caught, or caught by the wrong rule, fails the script.
-#   3. real providers : every provider used by the engine (today:
-#                   cdfg_prov_delay, cdfg_prov_demo, cdfg_prov_varmul, and
-#                   cdfg_dispatch, which presents all three to the engine as one
-#                   provider) under the same random driver, checker and a
-#                   scoreboard of its result and exact latency -> must PASS. Each
-#                   provider module also carries a bound checker, so the
+#   3. real providers : the providers with a standalone +DUT= run (delay, demo,
+#                   varmul) and cdfg_dispatch, which presents every provider of
+#                   the table to the engine as one provider, under the same
+#                   random driver, checker and a scoreboard of its result and
+#                   exact latency -> must PASS. Each provider module also carries
+#                   a bound checker (cdfg_prov_binds.svh, generated), so the
 #                   dispatcher's routing is checked too.
 #   4. every table index : the dispatch run restricted to one CDFG (+IDX=n),
 #                   once per entry of the CDFG table, as the build reports it
@@ -20,6 +20,8 @@
 #                   latency from cdfg_ref_pkg, generated from the table, so a
 #                   new CDFG is covered here without a change (Phase-2 step 12a).
 #
+# The provider files compiled are the ones the CDFG table names, as
+# util/gen_cdfg_cfg.py --providers lists them (needs PyYAML: use the venv).
 # Builds into $CDFG_PROV_OBJDIR (default tools/cdfg_provider_contract_obj, which
 # is git-ignored). Exit status 0 only if everything behaves as described.
 set -uo pipefail
@@ -31,8 +33,19 @@ VL="${VERILATOR:-$REPO/tools/verilator-v5.008/bin/verilator}"
 [ -x "$VL" ] || VL="$(command -v verilator || true)"
 [ -n "$VL" ] || { echo "Error: verilator not found"; exit 1; }
 
+PY="${PYTHON:-python3}"
+
 OBJDIR="${CDFG_PROV_OBJDIR:-$REPO/tools/cdfg_provider_contract_obj}"
 TBDIR="$REPO/verif/tb/cvxif_cdfg"
+
+# The provider files of the CDFG table, each once, in table order.
+if ! PROVIDERS="$("$PY" "$REPO/util/gen_cdfg_cfg.py" --providers)" || [ -z "$PROVIDERS" ]; then
+  echo "FAILED: cannot list the providers (python3 util/gen_cdfg_cfg.py --providers)"; exit 1
+fi
+PROV_RTL=()
+while read -r _ _ _ path; do
+  [[ " ${PROV_RTL[*]} " == *" $REPO/$path "* ]] || PROV_RTL+=("$REPO/$path")
+done <<<"$PROVIDERS"
 
 echo "=== AutoISA Direct-CI provider contract self-test ==="
 echo "[provider_contract] building with $VL"
@@ -47,12 +60,10 @@ if ! "$VL" --binary --timing -fno-split -Mdir "$OBJDIR" --top-module cdfg_provid
      "$REPO/core/cvxif_example/include/cdfg_cfg_pkg.sv" \
      "$TBDIR/cdfg_ref_pkg.sv" \
      "$TBDIR/cdfg_provider_checker.sv" "$TBDIR/cdfg_prov_ref.sv" \
-     "$REPO/core/cvxif_example/cdfg_prov_delay.sv" \
-     "$REPO/core/cvxif_example/cdfg_prov_demo.sv" \
-     "$REPO/core/cvxif_example/cdfg_prov_varmul.sv" \
+     "${PROV_RTL[@]}" \
      "$REPO/core/cvxif_example/cdfg_prov_bank.sv" \
      "$REPO/core/cvxif_example/cdfg_dispatch.sv" \
-     "$TBDIR/cdfg_provider_contract_tb.sv" \
+     "$TBDIR/cdfg_provider_contract_tb.sv" -I"$TBDIR" \
      -Wno-UNUSED -Wno-WIDTH -Wno-DECLFILENAME -Wno-TIMESCALEMOD -Wno-fatal \
      > "$OBJDIR.build.log" 2>&1; then
   echo "FAILED: build (see $OBJDIR.build.log)"; tail -20 "$OBJDIR.build.log"; exit 1

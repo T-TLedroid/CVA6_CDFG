@@ -331,10 +331,11 @@ def fmt_area(v):
     return "-" if v is None else f"{v:.0f}"
 
 
-# Display only (CSV files keep the full flattened names).
-SHORT = [("i_cdfg_engine.i_provider.i_bank.i_cdfg_demo.", "demo."),
-         ("i_cdfg_engine.i_provider.i_bank.i_delay.", "delay."),
-         ("i_cdfg_engine.i_provider.i_bank.i_varmul.", "varmul."),
+# Display only (CSV files keep the full flattened names). The bank names each
+# provider instance i_<CDFG name> (cdfg_prov_bank.sv), so a register inside a
+# provider reads <CDFG name>.<register>. First match wins: the bank rule must
+# come before the engine rule.
+SHORT = [("i_cdfg_engine.i_provider.i_bank.i_", ""),
          ("i_cdfg_engine.", "engine."),
          ("i_multiplier.", "")]
 

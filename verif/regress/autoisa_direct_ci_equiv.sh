@@ -14,15 +14,20 @@
 #     fields are checked on their own by cdfg_events_to_csv.py check (verdict
 #     TRACE CHECK);
 #   * the provider contract holds on the new engine <-> dispatcher boundary and
-#     on every provider behind the dispatcher (cdfg_prov_delay, cdfg_prov_demo,
-#     cdfg_prov_varmul; bound by the testbench);
+#     on every provider behind the dispatcher (every provider the CDFG table
+#     names; the checkers are bound by cdfg_prov_binds.svh, generated);
 #   * coverage floors prove kills, commits and backpressure hit every job state.
 #
 # With --mutations (about 30 extra seconds; the regression command passes it) it
-# also proves the check has teeth: fifteen deliberately broken engines /
-# dispatchers / providers must each be rejected in the expected way. An expected
-# contract violation may name the checker that must catch it, e.g.
-# "CONTRACT VIOLATION C3 [cdfg_prov_demo]"; without a name any checker will do.
+# also proves the check has teeth: deliberately broken engines / dispatchers /
+# providers must each be rejected in the expected way. Twelve are fixed; one more,
+# ack_bcast_<provider>, is made per CDFG table entry (fifteen in all with three
+# entries). An expected contract violation may name the checker that must catch
+# it, e.g. "CONTRACT VIOLATION C3 [cdfg_prov_demo]"; without a name any checker
+# will do.
+#
+# The provider files compiled are the ones the CDFG table names, as
+# util/gen_cdfg_cfg.py --providers lists them (needs PyYAML: use the venv).
 #
 # Exit status 0 only if everything behaves as described.
 set -uo pipefail
@@ -43,14 +48,19 @@ CONV="$REPO/verif/tests/custom/cv_xif/cdfg_events_to_csv.py"
 
 OBJDIR="${CDFG_EQUIV_OBJDIR:-$REPO/tools/cdfg_equiv_obj}"
 TBDIR="$REPO/verif/tb/cvxif_cdfg"
-# The RTL under test: the engine, its dispatcher and the providers. A mutation
-# edits a copy of one of these files, named by its basename.
-RTL=("$REPO/core/cvxif_example/cdfg_prov_delay.sv"
-     "$REPO/core/cvxif_example/cdfg_prov_demo.sv"
-     "$REPO/core/cvxif_example/cdfg_prov_varmul.sv"
-     "$REPO/core/cvxif_example/cdfg_prov_bank.sv"
-     "$REPO/core/cvxif_example/cdfg_dispatch.sv"
-     "$REPO/core/cvxif_example/cdfg_engine.sv")
+# The RTL under test: the providers of the CDFG table (each once, in table
+# order), the provider bank, the dispatcher and the engine. A mutation edits a
+# copy of one of these files, named by its basename.
+if ! PROVIDERS="$("$PY" "$REPO/util/gen_cdfg_cfg.py" --providers)" || [ -z "$PROVIDERS" ]; then
+  echo "FAILED: cannot list the providers (python3 util/gen_cdfg_cfg.py --providers)"; exit 1
+fi
+RTL=()
+while read -r _ _ _ path; do
+  [[ " ${RTL[*]} " == *" $REPO/$path "* ]] || RTL+=("$REPO/$path")
+done <<<"$PROVIDERS"
+RTL+=("$REPO/core/cvxif_example/cdfg_prov_bank.sv"
+      "$REPO/core/cvxif_example/cdfg_dispatch.sv"
+      "$REPO/core/cvxif_example/cdfg_engine.sv")
 
 # build <objdir> <rtl.sv>...
 build() {
@@ -60,7 +70,7 @@ build() {
       "$REPO/core/cvxif_example/include/cvxif_instr_pkg.sv" \
       "$REPO/core/cvxif_example/include/cdfg_cfg_pkg.sv" "$@" \
       "$TBDIR/cdfg_engine_phase1_ref.sv" "$TBDIR/cdfg_provider_checker.sv" \
-      "$TBDIR/cdfg_engine_equiv_tb.sv" +define+CDFG_EVENT_TRACE \
+      "$TBDIR/cdfg_engine_equiv_tb.sv" -I"$TBDIR" +define+CDFG_EVENT_TRACE \
       -Wno-UNUSED -Wno-WIDTH -Wno-DECLFILENAME -Wno-TIMESCALEMOD -Wno-UNOPTFLAT -Wno-LATCH \
       -Wno-fatal -CFLAGS -O1 > "$obj.build.log" 2>&1 < /dev/null
 }
@@ -130,6 +140,37 @@ if [ $MUTATIONS -eq 1 ]; then
   # equivalent, because the slot takes no new job while the buffer is full
   # (eng_take_run needs bbuf_free), so the slot still holds the same job.
   # Dropping the buffer's copy is the fault that shows (cdfg_id_buf_copy).
+  # ack_bcast_<p>, one per table entry: the dispatcher also acks the provider of
+  # that entry while it is idle, which the checker bound to its module must
+  # catch (C3). <p> is the provider's name without cdfg_prov_, plus _<index>
+  # if two entries share the provider. The mutations are read from a here-string,
+  # not a pipe, so that rc=1 inside the loop reaches the end of the script.
+  MUT_HEAD="$(cat <<'MUTATIONS'
+abort_stale|cdfg_engine.sv|CONTRACT VIOLATION C2|assign prov_abort = eng_kill;|assign prov_abort = commit_valid_i && commit_i.commit_kill && (eng_q.hartid == commit_i.hartid) && (eng_q.id == commit_i.id);
+kill_race|cdfg_engine.sv|CONTRACT VIOLATION C2|eng_q.valid && prov_done && !eng_kill && bbuf_free;|eng_q.valid && prov_done && bbuf_free;
+dispatch_busy|cdfg_engine.sv|CONTRACT VIOLATION C1|eng_take_run  = !eng_q.valid && q0_v && bbuf_free && !q0_cu.killed;|eng_take_run  = q0_v && bbuf_free && !q0_cu.killed;
+commit_carry|cdfg_engine.sv|EQUIV MISMATCH|rbuf_d.commit_seen = eng_d.commit_seen;|rbuf_d.commit_seen = eng_q.commit_seen;
+operand_swap|cdfg_engine.sv|EQUIV MISMATCH|{q0_q.op_c, q0_q.op_b, q0_q.op_a}|{q0_q.op_c, q0_q.op_a, q0_q.op_b}
+late_done_delay|cdfg_prov_delay.sv|EQUIV MISMATCH|assign stage_done = (cnt_q <= 6'd1);|assign stage_done = (cnt_q == 6'd0);
+late_done_demo|cdfg_prov_demo.sv|EQUIV MISMATCH|assign stage_done = (cnt_q <= 6'd1);|assign stage_done = (cnt_q == 6'd0);
+start_route|cdfg_dispatch.sv|EQUIV MISMATCH|assign p_start[i] = start_ok && (idx_i == cdfg_idx_t'(i));|assign p_start[i] = start_ok && (idx_i == cdfg_idx_t'((i + 1) % NbCdfg));
+MUTATIONS
+)"
+  MUT_ACK=""
+  while read -r idx cname prov _; do
+    label="${prov#cdfg_prov_}"
+    [ "$(grep -c " $prov " <<<"$PROVIDERS")" -gt 1 ] && label="${label}_$idx"
+    MUT_ACK+="ack_bcast_$label|cdfg_dispatch.sv|CONTRACT VIOLATION C3 [$prov]|"
+    MUT_ACK+="assign p_ack[i]   = ack_i   && !p_idle[i];|"
+    MUT_ACK+="assign p_ack[i]   = ack_i   && (!p_idle[i] || i == CDFG_IDX_${cname^^});"$'\n'
+  done <<<"$PROVIDERS"
+  MUT_TAIL="$(cat <<'MUTATIONS'
+trace_done|cdfg_engine.sv|TRACE MISMATCH|assign trace_done = eng_q.valid && prov_done && !eng_kill && !done_traced_q;|assign trace_done = eng_q.valid && prov_done && !done_traced_q;
+seq_stuck|cdfg_engine.sv|TRACE CHECK|if (issue_valid_i) seq_q <= seq_q + 1'b1;|if (issue_valid_i) seq_q <= seq_q;
+seq_run_copy|cdfg_engine.sv|TRACE CHECK|      eng_d.job_seq     = q0_cu.job_seq;|
+cdfg_id_buf_copy|cdfg_engine.sv|TRACE CHECK|      rbuf_d.cdfg_id     = eng_q.cdfg_id;|
+MUTATIONS
+)"
   while IFS='|' read -r name file want old new; do
     [ -n "$name" ] || continue
     MUT_RTL=()
@@ -153,23 +194,7 @@ EOF
     else
       printf "  mutation %-15s expected %s, got %s  FAILED\n" "$name" "$want" "$VERDICT"; rc=1
     fi
-  done <<'MUTATIONS'
-abort_stale|cdfg_engine.sv|CONTRACT VIOLATION C2|assign prov_abort = eng_kill;|assign prov_abort = commit_valid_i && commit_i.commit_kill && (eng_q.hartid == commit_i.hartid) && (eng_q.id == commit_i.id);
-kill_race|cdfg_engine.sv|CONTRACT VIOLATION C2|eng_q.valid && prov_done && !eng_kill && bbuf_free;|eng_q.valid && prov_done && bbuf_free;
-dispatch_busy|cdfg_engine.sv|CONTRACT VIOLATION C1|eng_take_run  = !eng_q.valid && q0_v && bbuf_free && !q0_cu.killed;|eng_take_run  = q0_v && bbuf_free && !q0_cu.killed;
-commit_carry|cdfg_engine.sv|EQUIV MISMATCH|rbuf_d.commit_seen = eng_d.commit_seen;|rbuf_d.commit_seen = eng_q.commit_seen;
-operand_swap|cdfg_engine.sv|EQUIV MISMATCH|{q0_q.op_c, q0_q.op_b, q0_q.op_a}|{q0_q.op_c, q0_q.op_a, q0_q.op_b}
-late_done_delay|cdfg_prov_delay.sv|EQUIV MISMATCH|assign stage_done = (cnt_q <= 6'd1);|assign stage_done = (cnt_q == 6'd0);
-late_done_demo|cdfg_prov_demo.sv|EQUIV MISMATCH|assign stage_done = (cnt_q <= 6'd1);|assign stage_done = (cnt_q == 6'd0);
-start_route|cdfg_dispatch.sv|EQUIV MISMATCH|assign p_start[i] = start_ok && (idx_i == cdfg_idx_t'(i));|assign p_start[i] = start_ok && (idx_i == cdfg_idx_t'((i + 1) % NbCdfg));
-ack_bcast_delay|cdfg_dispatch.sv|CONTRACT VIOLATION C3 [cdfg_prov_delay]|assign p_ack[i]   = ack_i   && !p_idle[i];|assign p_ack[i]   = ack_i   && (!p_idle[i] || i == CDFG_IDX_DELAY);
-ack_bcast_demo|cdfg_dispatch.sv|CONTRACT VIOLATION C3 [cdfg_prov_demo]|assign p_ack[i]   = ack_i   && !p_idle[i];|assign p_ack[i]   = ack_i   && (!p_idle[i] || i == CDFG_IDX_CDFG_DEMO);
-ack_bcast_varmul|cdfg_dispatch.sv|CONTRACT VIOLATION C3 [cdfg_prov_varmul]|assign p_ack[i]   = ack_i   && !p_idle[i];|assign p_ack[i]   = ack_i   && (!p_idle[i] || i == CDFG_IDX_VARMUL);
-trace_done|cdfg_engine.sv|TRACE MISMATCH|assign trace_done = eng_q.valid && prov_done && !eng_kill && !done_traced_q;|assign trace_done = eng_q.valid && prov_done && !done_traced_q;
-seq_stuck|cdfg_engine.sv|TRACE CHECK|if (issue_valid_i) seq_q <= seq_q + 1'b1;|if (issue_valid_i) seq_q <= seq_q;
-seq_run_copy|cdfg_engine.sv|TRACE CHECK|      eng_d.job_seq     = q0_cu.job_seq;|
-cdfg_id_buf_copy|cdfg_engine.sv|TRACE CHECK|      rbuf_d.cdfg_id     = eng_q.cdfg_id;|
-MUTATIONS
+  done <<<"$MUT_HEAD"$'\n'"$MUT_ACK$MUT_TAIL"
 fi
 
 if [ $rc -eq 0 ]; then echo "=== engine equivalence: PASS ==="; else echo "=== engine equivalence: FAIL ==="; fi
