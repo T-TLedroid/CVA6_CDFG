@@ -40,7 +40,9 @@ Usage:
 The commit-trace lines look like:  "mem 0x80001234 0x00000014"
 """
 import argparse
+import os
 import re
+import shutil
 import subprocess
 import sys
 from collections import defaultdict
@@ -275,11 +277,23 @@ def _symbol_addr(elf, symbol):
 
 
 def shutil_which_nm():
-    riscv = Path("/home/tt/cva6toolchain")
-    cand = riscv / "bin" / "riscv-none-elf-nm"
-    if cand.exists():
-        return str(cand)
-    return "riscv-none-elf-nm"
+    """The RISC-V nm: $RISCV/bin/${CV_SW_PREFIX}nm (verif/regress/autoisa_env.sh
+    sets both), else any riscv*-nm in $RISCV/bin other than GCC's riscv*-gcc-nm
+    wrapper, else one on PATH."""
+    riscv = os.environ.get("RISCV")
+    if riscv:
+        bindir = Path(riscv) / "bin"
+        prefix = os.environ.get("CV_SW_PREFIX")
+        if prefix and (bindir / f"{prefix}nm").exists():
+            return str(bindir / f"{prefix}nm")
+        hits = sorted(p for p in bindir.glob("riscv*-nm") if not p.name.endswith("-gcc-nm"))
+        if hits:
+            return str(hits[0])
+    for name in ("riscv-none-elf-nm", "riscv64-unknown-elf-nm", "riscv32-unknown-elf-nm"):
+        found = shutil.which(name)
+        if found:
+            return found
+    sys.exit("[cdfg_report] ERROR: no RISC-V nm: set RISCV (bash verif/regress/autoisa_setup.sh --check)")
 
 
 def cmd_overlap(args):

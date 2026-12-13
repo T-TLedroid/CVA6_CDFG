@@ -57,7 +57,8 @@ means something in this document or in the checks is wrong.
    ```bash
    source .venv/bin/activate
    ```
-   The tools are described in [`AUTOISA_DIRECT_CI_SETUP.md`](./AUTOISA_DIRECT_CI_SETUP.md).
+   The tools are described in [`AUTOISA_DIRECT_CI_SETUP.md`](./AUTOISA_DIRECT_CI_SETUP.md);
+   `bash verif/regress/autoisa_setup.sh --check` says whether they are all in place.
    Stage 4 below needs the host C compiler `cc`; stage 6 needs the synthesis tools of SETUP
    §4.7.
 2. Start from a clean tree (`git status --short` prints nothing) and run the regression once,

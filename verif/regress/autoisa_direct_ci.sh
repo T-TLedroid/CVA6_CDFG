@@ -26,15 +26,17 @@
 # "+define+A+B": verif/sim/Makefile strips every "+define+" from isscomp_opts.
 set -o pipefail
 
-[ -n "${RISCV:-}" ] || { echo "Error: RISCV variable undefined (activate the venv: source .venv/bin/activate -- see AUTOISA_DIRECT_CI_SETUP.md)"; exit 1; }
 [ -n "${DV_SIMULATORS:-}" ] || DV_SIMULATORS=veri-testharness
 [ -n "${UVM_VERBOSITY:-}" ] || UVM_VERBOSITY=UVM_NONE
 export UVM_VERBOSITY
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$REPO"
-# toolchain must be on PATH for setup-env / cva6.py
-export PATH="$REPO/tools/verilator-v5.008/bin:$PATH"
+# The tool environment (verif/regress/autoisa_env.sh), unless already loaded.
+[ -n "${AUTOISA_ENV_ROOT:-}" ] || . "$REPO/verif/regress/autoisa_env.sh"
+[ -n "${RISCV:-}" ] || { echo "Error: no RISC-V toolchain (RISCV is not set): bash verif/regress/autoisa_setup.sh --check -- see AUTOISA_DIRECT_CI_SETUP.md"; exit 1; }
+# Verilator 5.008 must be on PATH for setup-env / cva6.py
+export PATH="${VERILATOR_INSTALL_DIR:-$REPO/tools/verilator-v5.008}/bin:$PATH"
 source verif/sim/setup-env.sh >/dev/null 2>&1
 
 DV_OPTS="--issrun_opts=+debug_disable=1+UVM_VERBOSITY=$UVM_VERBOSITY"

@@ -18,21 +18,28 @@ The project is part of the CORE-V ecosystem by OpenHW Foundation.
 **Before any development, set up the environment:**
 
 ```bash
-# Activate the repo's virtual environment. On this machine it also exports RISCV
-# (/home/user/cva6toolchain, prefix riscv-none-elf-), CV_SW_PREFIX, VERILATOR_INSTALL_DIR
-# (tools/verilator-v5.008), SPIKE_INSTALL_DIR (tools/spike), NUM_JOBS and the library paths.
+# Check, or install without root, every tool the flows need (any Linux machine):
+bash verif/regress/autoisa_setup.sh --check      # then without --check to install what is missing
+
+# Activate the repo's virtual environment. Its hook sources verif/regress/autoisa_env.sh,
+# which exports RISCV, CV_SW_PREFIX, VERILATOR_INSTALL_DIR, SPIKE_INSTALL_DIR, YOSYS,
+# LIBERTY, NUM_JOBS and the library paths (`source verif/regress/autoisa_env.sh` does the
+# same without the hook). The AutoISA regression scripts load it themselves when it is not loaded.
 source .venv/bin/activate
 
 # Source setup script (sets paths for tools); the regression scripts do this themselves
 source verif/sim/setup-env.sh
 ```
 
-The venv, Verilator 5.008, Spike and a local Boost are all installed under git-ignored paths
-(`.venv/`, `tools/`). `cva6.py` rejects any Verilator other than 5.008 (the system one is 5.020)
-and needs Spike even for Verilator-only runs. How this was built, how to rebuild it, and a
-troubleshooting table are in `AUTOISA_DIRECT_CI_SETUP.md`. Python dependencies
-(`verif/sim/dv/requirements.txt`) are already installed in the venv; do not `pip install`
-into the system Python.
+The venv, Verilator 5.008, Spike, the synthesis tools and (when the system has none) Boost
+are installed under git-ignored paths (`.venv/`, `tools/`) by `verif/regress/autoisa_setup.sh`.
+Each tool's location can be overridden by its variable or in the git-ignored
+`tools/env.local`. On this machine, `tools/env.local` points `RISCV` at a GCC 13.1.0
+`riscv-none-elf` toolchain outside the repository, built by `util/toolchain-builder`. `cva6.py` rejects any Verilator
+other than 5.008 (the system one is 5.020) and needs Spike even for Verilator-only runs. Steps,
+variables, manual equivalents and a troubleshooting table are in `AUTOISA_DIRECT_CI_SETUP.md`.
+Python dependencies (`verif/sim/dv/requirements.txt`) are already installed in the venv; do not
+`pip install` into the system Python.
 
 ## Common Commands
 

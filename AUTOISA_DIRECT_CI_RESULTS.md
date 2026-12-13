@@ -21,8 +21,9 @@ source .venv/bin/activate        # sets RISCV, Verilator 5.008, Spike, ... (AUTO
 bash verif/regress/run_autoisa_direct_ci_all.sh
 ```
 
-Without the venv, at least `RISCV` (toolchain directory), `CV_SW_PREFIX`, Verilator 5.008 and
-Spike must be provided by hand; see [`AUTOISA_DIRECT_CI_SETUP.md`](./AUTOISA_DIRECT_CI_SETUP.md).
+Without the venv active, the script loads the same tool environment itself
+(`verif/regress/autoisa_env.sh`). On a new machine, `bash verif/regress/autoisa_setup.sh`
+installs the tools first; see [`AUTOISA_DIRECT_CI_SETUP.md`](./AUTOISA_DIRECT_CI_SETUP.md).
 
 Runs the unit TB + all directed/randomized/overlap tests (built with
 `+define+CDFG_EVENT_TRACE`) and writes `results/autoisa_direct_ci/{delay,cdfg}_{events,latency}.csv`

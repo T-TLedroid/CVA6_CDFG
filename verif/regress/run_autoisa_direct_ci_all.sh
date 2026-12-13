@@ -31,10 +31,11 @@
 # timing check PASS.
 set -o pipefail
 
-[ -n "${RISCV:-}" ] || { echo "Error: RISCV variable undefined (activate the venv: source .venv/bin/activate -- see AUTOISA_DIRECT_CI_SETUP.md)"; exit 1; }
-
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$REPO"
+# The tool environment (verif/regress/autoisa_env.sh), unless already loaded.
+[ -n "${AUTOISA_ENV_ROOT:-}" ] || . "$REPO/verif/regress/autoisa_env.sh"
+[ -n "${RISCV:-}" ] || { echo "Error: no RISC-V toolchain (RISCV is not set): bash verif/regress/autoisa_setup.sh --check -- see AUTOISA_DIRECT_CI_SETUP.md"; exit 1; }
 
 echo "############################################################"
 echo "# AutoISA Direct-CI verification (Phase 1 + Phase 2)"

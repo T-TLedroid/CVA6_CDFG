@@ -12,8 +12,9 @@
 # be measured fails too.
 #
 # Method, limits, why 0.9, and what to do when this fails: pd/cdfg_timing/README.md.
-# Tools (tools/oss-cad-suite, tools/nangate45): AUTOISA_DIRECT_CI_SETUP.md §4.7.
-# Needs the venv (PyYAML, to read the CDFG table).
+# Tools: YOSYS and LIBERTY (default tools/oss-cad-suite, tools/nangate45; install
+# with "bash verif/regress/autoisa_setup.sh synth", AUTOISA_DIRECT_CI_SETUP.md §4.7).
+# Needs the venv (PyYAML, to read the CDFG table), which the environment activates.
 #
 # Writes the tables to pd/cdfg_timing/out/ (git-ignored) and the full output to
 # pd/cdfg_timing/out/check.log.
@@ -23,6 +24,8 @@ set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$REPO"
+# The tool environment (verif/regress/autoisa_env.sh), unless already loaded.
+[ -n "${AUTOISA_ENV_ROOT:-}" ] || . "$REPO/verif/regress/autoisa_env.sh"
 
 PY="${PYTHON:-python3}"
 MAX_RATIO=0.9
@@ -39,7 +42,7 @@ if grep -q '^\[cdfg_timing\]' "$LOG"; then
 else
   echo "FAILED: the timing flow did not run; last lines of $LOG:"
   tail -15 "$LOG"
-  echo "(tools: AUTOISA_DIRECT_CI_SETUP.md §4.7; PyYAML: activate the venv)"
+  echo "(tools: bash verif/regress/autoisa_setup.sh --check; AUTOISA_DIRECT_CI_SETUP.md §4.7)"
   rc=1
 fi
 echo "tables: pd/cdfg_timing/out/summary.md, full output: pd/cdfg_timing/out/check.log"

@@ -16,9 +16,11 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$REPO"
+# The tool environment (verif/regress/autoisa_env.sh), unless already loaded.
+[ -n "${AUTOISA_ENV_ROOT:-}" ] || . "$REPO/verif/regress/autoisa_env.sh"
 
-if [ ! -x tools/verilator-v5.008/bin/verilator ] && ! command -v verilator >/dev/null 2>&1; then
-  echo "Error: verilator not found (expected tools/verilator-v5.008/bin/verilator)" >&2
+if [ ! -x "${VERILATOR_INSTALL_DIR:-tools/verilator-v5.008}/bin/verilator" ] && ! command -v verilator >/dev/null 2>&1; then
+  echo "Error: verilator not found (expected ${VERILATOR_INSTALL_DIR:-tools/verilator-v5.008}/bin/verilator; bash verif/regress/autoisa_setup.sh verilator)" >&2
   exit 1
 fi
 

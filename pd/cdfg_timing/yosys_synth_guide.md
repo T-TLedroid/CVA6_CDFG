@@ -27,8 +27,8 @@ in this folder.
 ## 0. Setup (once per terminal)
 
 ```bash
-cd /home/user/cva6_UROP
-alias yosys=$PWD/tools/oss-cad-suite/bin/yosys
+cd /path/to/cva6_UROP                                   # the repository root
+alias yosys="${YOSYS:-$PWD/tools/oss-cad-suite/bin/yosys}"
 ```
 
 Use an alias, not `PATH`: the suite's own Verilator would otherwise shadow the 5.008 one that

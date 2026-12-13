@@ -156,8 +156,7 @@ done
 ## 4. How to run
 
 ```bash
-export RISCV=/home/tt/cva6toolchain
-export PATH=$PWD/tools/verilator-v5.008/bin:$PATH   # verilator must be on PATH
+source .venv/bin/activate      # RISCV, Verilator 5.008 on PATH, ... (AUTOISA_DIRECT_CI_SETUP.md)
 source verif/sim/setup-env.sh
 export DV_SIMULATORS=veri-testharness               # NO spike
 export UVM_VERBOSITY=UVM_NONE

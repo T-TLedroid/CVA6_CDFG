@@ -36,13 +36,15 @@ set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$REPO"
+# The tool environment (verif/regress/autoisa_env.sh), unless already loaded.
+[ -n "${AUTOISA_ENV_ROOT:-}" ] || . "$REPO/verif/regress/autoisa_env.sh"
 
 MUTATIONS=0
 [ "${1:-}" = "--mutations" ] && MUTATIONS=1
 SEEDS="${CDFG_EQUIV_SEEDS:-1 2 3}"
 ulimit -c 0   # a rejected mutation ends in $fatal (abort); no core files wanted
 
-VL="${VERILATOR:-$REPO/tools/verilator-v5.008/bin/verilator}"
+VL="${VERILATOR:-${VERILATOR_INSTALL_DIR:-$REPO/tools/verilator-v5.008}/bin/verilator}"
 [ -x "$VL" ] || VL="$(command -v verilator || true)"
 [ -n "$VL" ] || { echo "Error: verilator not found"; exit 1; }
 PY="${PYTHON:-python3}"

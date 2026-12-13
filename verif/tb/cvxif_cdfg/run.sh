@@ -21,7 +21,7 @@ set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"   # repo root
 cd "$REPO"
 
-VL="${VERILATOR:-tools/verilator-v5.008/bin/verilator}"
+VL="${VERILATOR:-${VERILATOR_INSTALL_DIR:-tools/verilator-v5.008}/bin/verilator}"
 OBJDIR="${CDFG_TB_OBJDIR:-$REPO/tools/cdfg_tb_obj}"
 DEFINES="${DEFINES:-}"
 

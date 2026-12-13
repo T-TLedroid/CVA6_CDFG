@@ -46,7 +46,8 @@ The script prints `summary.md` and writes these files into `pd/cdfg_timing/out/`
 | `check.log` | Full output of the regression stage (written only by `autoisa_direct_ci_timing.sh`) |
 
 Tools are expected at `tools/oss-cad-suite/` and `tools/nangate45/`. To use other copies, set
-`YOSYS` and `LIBERTY`, or pass `--yosys` and `--liberty`. Installation is described in
+`YOSYS` and `LIBERTY` (in the environment or in `tools/env.local`), or pass `--yosys` and
+`--liberty`. `bash verif/regress/autoisa_setup.sh synth` installs them; the steps are in
 `AUTOISA_DIRECT_CI_SETUP.md` §4.7.
 
 ## Reading the result
